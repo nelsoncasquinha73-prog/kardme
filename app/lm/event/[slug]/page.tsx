@@ -1,5 +1,6 @@
 'use client'
 
+import { eventJoinUrl } from '@/lib/crm/leadMagnetEvent'
 import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import styles from '../../discount/[slug]/discount.module.css'
@@ -13,13 +14,16 @@ export default function EventLandingPage() {
   const [error, setError] = useState<string | null>(null)
   const [formData, setFormData] = useState({ email: '', phone: '', name: '' })
   const [submitted, setSubmitted] = useState(false)
+  const [successMessage, setSuccessMessage] = useState('')
+  const [marketingOptIn, setMarketingOptIn] = useState(false)
 
   useEffect(() => {
     const fetchMagnet = async () => {
       try {
-        const res = await fetch(`/api/lead-magnets/public/${slug}`)
+        const res = await fetch(`/api/lead-magnets/get/${encodeURIComponent(slug)}`)
         if (!res.ok) throw new Error('Lead magnet não encontrado')
         const data = await res.json()
+        if (!['event', 'webinar'].includes(data.magnet_type)) throw new Error('Evento não encontrado')
         setMagnet(data)
       } catch (err: any) {
         setError(err.message)
@@ -33,17 +37,20 @@ export default function EventLandingPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      const res = await fetch(`/api/lead-magnets/capture/${slug}`, {
+      const res = await fetch('/api/lead-magnets/capture', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: formData.email,
           phone: formData.phone,
           name: formData.name,
-          magnet_id: magnet.id,
+          slug,
+          marketing_opt_in: marketingOptIn,
         }),
       })
       if (!res.ok) throw new Error('Erro ao submeter formulário')
+      const result = await res.json()
+      setSuccessMessage(result.thank_you_message)
       setSubmitted(true)
       setFormData({ email: '', phone: '', name: '' })
     } catch (err: any) {
@@ -56,6 +63,7 @@ export default function EventLandingPage() {
   if (!magnet) return <div className={styles.container}>Lead magnet não encontrado</div>
 
   const cfg = magnet.event_config || {}
+  const joinUrl = eventJoinUrl(cfg)
   const showCta = cfg.showCtaButton && cfg.ctaUrl
 
   return (
@@ -113,9 +121,9 @@ export default function EventLandingPage() {
               <div style={{ fontSize: 14, color: '#fff', wordBreak: 'break-word' }}>
                 {cfg.locationType === 'in_person'
                   ? cfg.address || '—'
-                  : cfg.joinUrl
+                  : joinUrl
                   ? (
-                      <a href={cfg.joinUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#60a5fa', textDecoration: 'none' }}>
+                      <a href={joinUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#60a5fa', textDecoration: 'none' }}>
                         Aceder ao evento →
                       </a>
                     )
@@ -206,6 +214,11 @@ export default function EventLandingPage() {
               />
             </div>
 
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#cbd5e1' }}>
+              <input type="checkbox" checked={marketingOptIn} onChange={e => setMarketingOptIn(e.target.checked)} />
+              Quero receber novidades e promoções (opcional).
+            </label>
+
             <button
               type="submit"
               style={{
@@ -230,9 +243,7 @@ export default function EventLandingPage() {
             <div style={{ fontSize: 16, fontWeight: 800, color: '#22c55e', marginBottom: 8 }}>
               ✓ Inscrição confirmada!
             </div>
-            <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.75)' }}>
-              Receberá um email de confirmação com os detalhes do evento.
-            </p>
+            {successMessage && <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.75)' }}>{successMessage}</p>}
           </div>
         )}
       </div>

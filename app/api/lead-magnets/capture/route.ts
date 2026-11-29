@@ -2,6 +2,11 @@ import { NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { sendEmail } from '@/lib/email'
+import { eventJoinUrl, eventSuccessMessage } from '@/lib/crm/leadMagnetEvent'
+
+function escapeEventEmail(value: string) {
+  return value.replace(/[&<>"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[character]!)
+}
 
 
 
@@ -41,6 +46,9 @@ export async function POST(req: Request) {
     if (magnetError || !magnet) {
       return NextResponse.json({ error: 'Lead magnet não encontrado.' }, { status: 404 })
     }
+
+    const isEvent = magnet.magnet_type === 'webinar' || magnet.magnet_type === 'event'
+    const joinUrl = isEvent ? eventJoinUrl(magnet.event_config) : ''
 
     // Verificar se lead já existe (mesmo email + user_id)
     const { data: existingLead } = await supabaseAdmin
@@ -98,9 +106,9 @@ export async function POST(req: Request) {
       leadId = leadData?.[0]?.id
     }
 
-    // Email confirmation (Lead) - só se vamos enviar email
+    // O evento envia confirmação transacional. Os restantes tipos mantêm a condição legada.
     let confirmUrl: string | null = null
-    if (marketing_opt_in && leadId && email) {
+    if ((isEvent || marketing_opt_in) && leadId && email) {
       const { data: leadRow } = await supabaseAdmin
         .from('leads')
         .select('email_confirmed_at')
@@ -116,7 +124,7 @@ export async function POST(req: Request) {
 
         if (!tokenErr) {
           const origin =
-            req.headers.get('origin') ||
+            (!isEvent && req.headers.get('origin')) ||
             process.env.NEXT_PUBLIC_APP_URL ||
             'https://www.kardme.com'
           confirmUrl = `${origin}/api/confirm-email?token=${token}`
@@ -131,13 +139,13 @@ export async function POST(req: Request) {
       await supabaseAdmin.from('lead_activities').insert([{
         lead_id: leadId,
         user_id: magnet.user_id,
-        type: 'lead_magnet_download',
-        title: `📥 Recebeu "${magnet.title}"`,
+        type: isEvent ? 'lead_magnet_registration' : 'lead_magnet_download',
+        title: isEvent ? `Inscrição: ${magnet.title}` : `📥 Recebeu "${magnet.title}"`,
         meta: {
           magnet_id: magnet.id,
           magnet_title: magnet.title,
           magnet_type: magnet.magnet_type,
-          file_url: (magnet.file_url || '').trim(),
+          ...(isEvent ? {} : { file_url: (magnet.file_url || '').trim() }),
         },
       }])
     }
@@ -194,8 +202,44 @@ Kardme`
       }
     }
 
+    if (isEvent && email && leadId) {
+      try {
+        const escapedName = escapeEventEmail(name)
+        const introduction = `Olá ${escapedName}, recebemos a tua inscrição em ${escapeEventEmail(magnet.title)}.`
+        const confirmation = confirmUrl
+          ? `<p><a href="${escapeEventEmail(confirmUrl)}" style="display:inline-block;padding:12px 16px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:800">Confirmar email</a></p>`
+          : ''
+        const customBody = marketing_opt_in === true && magnet.welcome_email_body
+          ? normalizeEmailBody(magnet.welcome_email_body
+            .replace(/\{\{?\s*nome\s*\}?\}/gi, () => escapedName)
+            .replace(/\{\{?\s*link\s*\}?\}/gi, () => escapeEventEmail(joinUrl)))
+          : ''
+        const participation = joinUrl
+          ? `<p><a href="${escapeEventEmail(joinUrl)}">Aceder ao evento</a></p>`
+          : ''
+        const footer = confirmUrl
+          ? `<p>Se o botão de confirmação não abrir, copia esta ligação:<br/>${escapeEventEmail(confirmUrl)}</p>`
+          : ''
+        await sendEmail({
+          to: email,
+          subject: (marketing_opt_in === true && magnet.welcome_email_subject) || `Inscrição recebida: ${magnet.title}`,
+          html: `<p>${introduction}</p>` + confirmation + customBody + participation + footer,
+          fromName: cardName,
+        })
+        await supabaseAdmin.from('lead_activities').insert([{
+          lead_id: leadId,
+          user_id: magnet.user_id,
+          type: 'welcome_email_sent',
+          title: 'Email de inscrição enviado',
+          meta: { magnet_title: magnet.title },
+        }])
+      } catch (error) {
+        console.error('Erro ao enviar email de inscrição:', error)
+      }
+    }
+
         // Enviar email de boas-vindas à pessoa (se aceitou marketing)
-    if (marketing_opt_in && email && leadId) {
+    if (!isEvent && marketing_opt_in && email && leadId) {
       try {
         const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://www.kardme.com'
 
@@ -252,8 +296,8 @@ Kardme`
 
     return NextResponse.json({
       ok: true, lead_id: leadId,
-      file_url: (magnet.file_url || '').trim(),
-      thank_you_message: magnet.thank_you_message || 'Obrigado! O teu download está pronto.',
+      file_url: isEvent ? '' : (magnet.file_url || '').trim(),
+      thank_you_message: isEvent ? eventSuccessMessage(magnet) : magnet.thank_you_message || 'Obrigado! O teu download está pronto.',
     }, { status: 200 })
 
   } catch (e: any) {
