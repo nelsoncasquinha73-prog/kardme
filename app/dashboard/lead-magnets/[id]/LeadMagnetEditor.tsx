@@ -24,6 +24,8 @@ interface LeadMagnet {
   welcome_email_subject: string
   welcome_email_body: string
   file_url: string | null
+  resource_transactional_copy_reviewed?: boolean
+  resource_delivery_mode?: 'confirmed' | 'immediate' | null
   thank_you_message: string
   capture_page_title: string
   capture_page_subtitle: string
@@ -223,10 +225,31 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
   }, [userId, addToast])
 
   const handleChange = useCallback((field: keyof LeadMagnet, value: any) => {
-    console.log('handleChange:', field, value?.length ? `[array with ${value.length} items]` : value)
-    setMagnet(prev => ({ ...prev, [field]: value }))
+    setMagnet(prev => ({
+      ...prev,
+      [field]: value,
+      ...(['welcome_email_body', 'welcome_email_subject'].includes(field)
+        ? { resource_transactional_copy_reviewed: false } : {}),
+    }))
     setHasChanges(true)
   }, [])
+
+  async function uploadPrivateResource(file: File) {
+    const { data: { session } } = await supabase.auth.getSession()
+    if (!session) throw new Error('Sessão expirada')
+    const formData = new FormData()
+    formData.append('file', file)
+    formData.append('type', 'file_url')
+    const response = await fetch('/api/lead-magnets/upload', {
+      method: 'POST',
+      body: formData,
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    })
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.error || 'Erro ao carregar o recurso')
+    handleChange('file_url', data.url)
+  }
+
 
   const handleTypeChange = (typeId: string) => {
     if (typeId === magnet.magnet_type) return
@@ -248,6 +271,11 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
     setIsSaving(true)
     try {
       const isNew = magnet.id === 'NEW'
+      if (isNew && magnet.file_url && !magnet.file_url.startsWith('private://') &&
+          !['webinar', 'event', 'discount', 'wheel', 'raffle'].includes(magnet.magnet_type)) {
+        addToast('Carrega o ficheiro para o entregar através do Kardme.', 'error')
+        return
+      }
       const saveData = {
         title: magnet.title,
         ...(magnet.magnet_type === 'webinar' && magnet.internal_name !== undefined
@@ -258,6 +286,10 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
         welcome_email_subject: magnet.welcome_email_subject,
         welcome_email_body: magnet.welcome_email_body,
         file_url: magnet.file_url,
+        resource_transactional_copy_reviewed: magnet.resource_transactional_copy_reviewed === true,
+        resource_delivery_mode: magnet.file_url?.startsWith('private://')
+          ? magnet.resource_delivery_mode || 'confirmed'
+          : null,
         thank_you_message: magnet.thank_you_message,
         capture_page_title: magnet.capture_page_title,
         capture_page_subtitle: magnet.capture_page_subtitle,
@@ -381,7 +413,6 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
             form_fields: magnet.form_fields,
             cover_image_url: magnet.cover_image_url,
             show_download_button: magnet.show_download_button,
-            download_button_text: magnet.download_button_text,
             success_message: magnet.success_message,
             show_success_message: magnet.show_success_message,
           } : {}),
@@ -391,6 +422,9 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
           welcome_email_subject: magnet.welcome_email_subject,
           welcome_email_body: magnet.welcome_email_body,
           file_url: magnet.file_url,
+          resource_delivery_mode: magnet.resource_delivery_mode,
+          resource_transactional_copy_reviewed: magnet.resource_transactional_copy_reviewed === true,
+          download_button_text: magnet.download_button_text,
           thank_you_message: magnet.thank_you_message,
           capture_page_title: magnet.capture_page_title,
           capture_page_subtitle: magnet.capture_page_subtitle,
@@ -952,18 +986,9 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
                           return
                         }
                         try {
-                          const formData = new FormData()
-                          formData.append('file', file)
-                          formData.append('type', 'file_url')
-                          const res = await fetch('/api/lead-magnets/upload', {
-                            method: 'POST',
-                            body: formData,
-                            headers: { 'x-user-id': userId },
-                          })
-                          const data = await res.json()
-                          if (data.url) handleChange('file_url', data.url)
-                        } catch (err) {
-                          console.error(err)
+                          await uploadPrivateResource(file)
+                        } catch (error) {
+                          alert(error instanceof Error ? error.message : 'Erro ao carregar o recurso')
                         } finally {
                           if (e.target) e.target.value = ''
                         }
@@ -1025,6 +1050,20 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
                     onChange={(e) => handleChange('file_url', e.target.value)}
                     placeholder="URL do ficheiro para download"
                   />
+                  {magnet.magnet_type === 'form' && (
+                    <input type="file" onChange={async event => {
+                      const input = event.currentTarget
+                      const file = input.files?.[0]
+                      if (!file) return
+                      try {
+                        await uploadPrivateResource(file)
+                      } catch (error) {
+                        alert(error instanceof Error ? error.message : 'Erro ao carregar o recurso')
+                      } finally {
+                        input.value = ''
+                      }
+                    }} />
+                  )}
                 </div>
               </div>
             )}
@@ -1100,7 +1139,23 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
                   </label>
                 </div>
 
-                {magnet.show_download_button && (
+                {magnet.file_url?.startsWith('private://') && (
+                  <div className={styles.field}>
+                    <label>
+                      <input type="checkbox" checked={magnet.resource_transactional_copy_reviewed === true}
+                        onChange={event => handleChange('resource_transactional_copy_reviewed', event.target.checked)} />
+                      O assunto e o texto personalizados referem-se apenas ao recurso solicitado.
+                    </label>
+                    <label htmlFor="resource-delivery-mode">Entrega do recurso</label>
+                    <select id="resource-delivery-mode"
+                      value={magnet.resource_delivery_mode || 'confirmed'}
+                      onChange={event => handleChange('resource_delivery_mode', event.target.value)}>
+                      <option value="confirmed">Após confirmação do email</option>
+                      <option value="immediate">Imediata</option>
+                    </select>
+                  </div>
+                )}
+                {(magnet.show_download_button || magnet.file_url?.startsWith('private://')) && (
                   <div className={styles.field}>
                     <label>Texto do Botão</label>
                     <input

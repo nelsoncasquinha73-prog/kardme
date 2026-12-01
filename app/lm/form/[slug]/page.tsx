@@ -9,10 +9,12 @@ import styles from './form.module.css'
 export default function FormPage() {
   const params = useParams()
   const slug = Array.isArray((params as any).slug) ? (params as any).slug[0] : (params as any).slug
-  const [magnet, setMagnet] = useState<LeadMagnet | null>(null)
+  const [magnet, setMagnet] = useState<(LeadMagnet & { confirmation_required?: boolean }) | null>(null)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
+  const [downloadLabel, setDownloadLabel] = useState('')
+  const [confirmationMessage, setConfirmationMessage] = useState('')
   const [formData, setFormData] = useState<Record<string, any>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [consent, setConsent] = useState(false)
@@ -24,14 +26,13 @@ export default function FormPage() {
   async function loadMagnet() {
     setLoading(true)
     try {
-      const { data, error } = await supabase
-        .from('lead_magnets')
-        .select('*')
-        .eq('slug', slug)
-        .eq('is_active', true)
-        .single()
-
-      if (error && error.code !== 'PGRST116') throw error
+      const response = await fetch(`/api/lead-magnets/get/${encodeURIComponent(slug)}`)
+      if (response.status === 404) {
+        setLoading(false)
+        return
+      }
+      if (!response.ok) throw new Error('Erro ao carregar formulário')
+      const data = await response.json()
       if (data) {
         // form_fields vem diretamente do lead_magnets
         const formFields = Array.isArray(data.form_fields) ? data.form_fields : []
@@ -100,7 +101,7 @@ export default function FormPage() {
       return
     }
 
-    if (!consent) {
+    if (!magnet?.confirmation_required && !consent) {
       alert('Tens de autorizar para podermos entrar em contacto contigo.')
       return
     }
@@ -131,6 +132,8 @@ export default function FormPage() {
       }
 
 
+      setConfirmationMessage(json.confirmation_message || '')
+      setDownloadLabel(json.immediate_download ? json.download_button_text : '')
       setSubmitted(true)
     } catch (e: any) {
       alert('Erro ao enviar: ' + e.message)
@@ -202,7 +205,8 @@ export default function FormPage() {
             ✕
           </button>
           <h1>✅ Obrigado!</h1>
-          <p>{magnet.capture_page_success_message || magnet.thank_you_message || 'A tua resposta foi guardada com sucesso.'}</p>
+          <p>{confirmationMessage || magnet.capture_page_success_message || magnet.thank_you_message || 'A tua resposta foi guardada com sucesso.'}</p>
+          {downloadLabel && <a className={styles.submitButton} href={`/api/lm/download/${encodeURIComponent(slug)}`}>{downloadLabel}</a>}
         </div>
       </div>
     )
@@ -321,7 +325,9 @@ export default function FormPage() {
                 checked={consent}
                 onChange={(e) => setConsent(e.target.checked)}
               />
-              Autorizo o contacto para dar seguimento ao meu pedido e comunicação de novidades.
+              {magnet.confirmation_required
+                ? 'Aceito receber comunicações de marketing por email.'
+                : 'Autorizo o contacto para dar seguimento ao meu pedido e comunicação de novidades.'}
             </label>
           </div>
 

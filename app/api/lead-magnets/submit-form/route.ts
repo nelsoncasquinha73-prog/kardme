@@ -1,3 +1,4 @@
+import { needsResourceConfirmation, privateResourcePath, resourceCopy, sendResourceConfirmation, unavailable } from '@/lib/server/leadMagnetResource'
 import { supabaseServer } from '@/lib/supabaseServer'
 import { sendEmail } from '@/lib/email'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
@@ -95,7 +96,7 @@ function extractLeadInfo(formData: any, formFields: any[] | undefined): { name: 
 
 export async function POST(request: Request) {
   try {
-    const { slug, formData } = await request.json()
+    const { slug, formData, marketing_opt_in } = await request.json()
     const supabase = supabaseServer
 
     if (!slug || !formData) {
@@ -108,7 +109,7 @@ export async function POST(request: Request) {
     // 1) Buscar o lead magnet
     const { data: magnet, error: magnetError } = await supabase
       .from('lead_magnets')
-      .select('id, user_id, title, card_id, welcome_email_subject, welcome_email_body, file_url, form_fields')
+      .select('id, user_id, title, card_id, welcome_email_subject, welcome_email_body, file_url, form_fields, magnet_type, resource_delivery_mode, resource_transactional_copy_reviewed, download_button_text')
       .eq('slug', slug)
       .eq('is_active', true)
       .single()
@@ -122,6 +123,12 @@ export async function POST(request: Request) {
 
     // 2) Preparar dados do lead (extrair automaticamente dos form_fields)
     const { name: leadName, email: leadEmail, phone: leadPhone } = extractLeadInfo(formData, magnet.form_fields as any)
+
+    const language = request.headers.get('accept-language')
+    const gatedResource = needsResourceConfirmation(magnet)
+    if (gatedResource && (!privateResourcePath(magnet) || !leadEmail)) {
+      return NextResponse.json({ error: unavailable }, { status: 503 })
+    }
 
     // Mapear fieldIds para labels usando form_fields do magnet
     const mappedFormData = mapFormDataToLabels(formData, magnet.form_fields as any)
@@ -162,7 +169,7 @@ export async function POST(request: Request) {
 
     // Email confirmation (Lead)
     let confirmUrl: string | null = null
-    if (leadId && leadEmail) {
+    if (!gatedResource && leadId && leadEmail) {
       const token = crypto.randomBytes(24).toString('hex')
       const { error: tokenErr } = await supabaseAdmin
         .from('leads')
@@ -209,13 +216,6 @@ export async function POST(request: Request) {
       console.error('Erro ao buscar email de profiles:', e)
     }
     
-    console.log('OWNER_EMAIL_DEBUG', {
-      magnet_id: magnet.id,
-      magnet_card_id: magnet.card_id,
-      ownerUserId,
-      ownerEmail,
-    })
-
     // Buscar dados do cartão para usar como remetente
     let cardName = 'Kardme'
     if (magnet.card_id) {
@@ -260,7 +260,23 @@ export async function POST(request: Request) {
 
     // 6) Enviar email ao lead (se tiver email)
     let leadEmailRes = null
-    if (leadEmail) {
+    let resourceEmailStatus: 'sent' | 'failed' | 'deduplicated' | null = null
+    if (gatedResource) {
+      if (!leadId || !leadEmail) {
+        return NextResponse.json({ error: unavailable }, { status: 503 })
+      }
+      try {
+        const sent = await sendResourceConfirmation({ db: supabaseAdmin, magnet, leadId, email: leadEmail, name: leadName,
+          language, marketing: marketing_opt_in === true, fromName: cardName })
+        resourceEmailStatus = sent ? 'sent' : 'deduplicated'
+      } catch {
+        if (magnet.resource_delivery_mode !== 'immediate') {
+          return NextResponse.json({ error: unavailable }, { status: 503 })
+        }
+        resourceEmailStatus = 'failed'
+        console.warn('Immediate Lead Magnet confirmation email could not be sent')
+      }
+    } else if (leadEmail) {
       try {
         const subject = magnet.welcome_email_subject || 'Obrigado pela tua candidatura!'
         const bodyTemplate = magnet.welcome_email_body || 'Recebemos a tua candidatura com sucesso. Em breve entraremos em contacto.'
@@ -294,6 +310,7 @@ export async function POST(request: Request) {
 
     // 7) Log activities
     if (leadId) {
+      const visitorEmailSent = gatedResource ? resourceEmailStatus === 'sent' : Boolean(leadEmailRes)
       await supabase.from('lead_activities').insert([
         {
           lead_id: leadId,
@@ -304,19 +321,21 @@ export async function POST(request: Request) {
             : 'Falha ao enviar email de notificação ao owner',
           meta: { error: ownerEmailRes?.error || null },
         },
-        {
+        ...(resourceEmailStatus === 'deduplicated' ? [] : [{
           lead_id: leadId,
           user_id: magnet.user_id,
-          type: leadEmailRes ? 'welcome_email_sent' : 'welcome_email_failed',
-          title: leadEmailRes
+          type: visitorEmailSent ? 'welcome_email_sent' : 'welcome_email_failed',
+          title: visitorEmailSent
             ? 'Email de boas-vindas enviado ao candidato'
             : 'Falha ao enviar email de boas-vindas ao candidato',
           meta: { error: leadEmailRes?.error || null },
-        },
+        }]),
       ])
     }
 
-    return NextResponse.json({ ok: true, leadId }, { status: 200 })
+    return NextResponse.json({ ok: true, leadId, ...(gatedResource ? { confirmation_message: resourceCopy(language).checkEmail,
+        immediate_download: magnet.resource_delivery_mode === 'immediate',
+        download_button_text: magnet.download_button_text || resourceCopy(language).download } : {}) }, { status: 200 })
   } catch (error: any) {
     console.error('Error in POST /api/lead-magnets/submit-form:', error)
     return NextResponse.json(

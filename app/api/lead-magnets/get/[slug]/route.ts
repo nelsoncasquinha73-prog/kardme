@@ -1,3 +1,4 @@
+import { needsResourceConfirmation } from '@/lib/server/leadMagnetResource'
 import { supabaseServer } from '@/lib/supabaseServer'
 import { NextResponse } from 'next/server'
 
@@ -20,7 +21,7 @@ export async function GET(
       return NextResponse.json({ error: 'Not found' }, { status: 404 })
     }
 
-    return NextResponse.json(data)
+    return NextResponse.json(needsResourceConfirmation(data) ? { ...data, file_url: null, welcome_email_body: null, welcome_email_subject: null, confirmation_required: true } : data)
   } catch (error) {
     console.error(error)
     return NextResponse.json({ error: 'Server error' }, { status: 500 })

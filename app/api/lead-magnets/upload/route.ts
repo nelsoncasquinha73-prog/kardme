@@ -1,3 +1,4 @@
+import { resourceBucket } from '@/lib/server/leadMagnetResource'
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 
@@ -12,10 +13,7 @@ const ALLOWED_EXTENSIONS = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 
 
 export async function POST(req: Request) {
   try {
-    const userId = req.headers.get('x-user-id')
-    if (!userId) {
-      return NextResponse.json({ error: 'Missing x-user-id' }, { status: 401 })
-    }
+    let userId = req.headers.get('x-user-id')
 
     const formData = await req.formData()
     const file = formData.get('file') as File
@@ -28,8 +26,20 @@ export async function POST(req: Request) {
       )
     }
 
+    if (!['file_url', 'capture_page_image'].includes(type)) {
+      return NextResponse.json({ error: 'Invalid upload type' }, { status: 400 })
+    }
+    if (type !== 'file_url' && !userId) {
+      return NextResponse.json({ error: 'Missing x-user-id' }, { status: 401 })
+    }
+
     // Se é ficheiro (não imagem), valida extensão
     if (type === 'file_url') {
+      const accessToken = req.headers.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1]
+      if (!accessToken) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+      const { data, error } = await supabaseAdmin.auth.getUser(accessToken)
+      if (error || !data.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+      userId = data.user.id
       const ext = file.name.split('.').pop()?.toLowerCase()
       if (!ext || !ALLOWED_EXTENSIONS.includes(ext)) {
         return NextResponse.json(
@@ -60,11 +70,11 @@ export async function POST(req: Request) {
     const buffer = await file.arrayBuffer()
     const timestamp = Date.now()
     const randomId = Math.random().toString(36).substring(7)
-    const ext = file.name.split('.').pop() || 'bin'
+    const ext = file.name.split('.').pop()?.toLowerCase() || 'bin'
     const filename = `${userId}/${type}/${timestamp}-${randomId}.${ext}`
 
-    const { data, error } = await supabaseAdmin.storage
-      .from('card-orders')
+    const { error } = await supabaseAdmin.storage
+      .from(type === 'file_url' ? resourceBucket : 'card-orders')
       .upload(filename, buffer, {
         contentType: file.type,
         upsert: false,
@@ -73,6 +83,8 @@ export async function POST(req: Request) {
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 400 })
     }
+
+    if (type === 'file_url') return NextResponse.json({ url: `private://${filename}` })
 
     const {
       data: { publicUrl },

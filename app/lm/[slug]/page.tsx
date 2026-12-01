@@ -21,7 +21,6 @@ type LeadMagnet = {
   description: string | null
   cover_image_url: string | null
   magnet_type: MagnetType
-  file_url: string | null
   thank_you_message: string | null
   is_active: boolean
   custom_type_label?: string | null
@@ -42,6 +41,9 @@ export default function LeadMagnetPage() {
   const [notFound, setNotFound] = useState(false)
   const [step, setStep] = useState<'form' | 'success'>('form')
   const [submitting, setSubmitting] = useState(false)
+  const [confirmationRequired, setConfirmationRequired] = useState(false)
+  const [immediateDownload, setImmediateDownload] = useState(false)
+  const [downloadLabel, setDownloadLabel] = useState('')
   const [fileUrl, setFileUrl] = useState<string | null>(null)
   const [thankYou, setThankYou] = useState('')
   const [form, setForm] = useState({ name: '', email: '', phone: '', marketing_opt_in: false })
@@ -56,7 +58,7 @@ export default function LeadMagnetPage() {
   async function loadMagnet() {
     const { data, error } = await supabasePublic
       .from('lead_magnets')
-      .select('id, title, capture_page_title, description, cover_image_url, magnet_type, file_url, thank_you_message, is_active, show_download_button, download_button_text, capture_page_button_text, capture_page_subtitle')
+      .select('id, title, capture_page_title, description, cover_image_url, magnet_type, thank_you_message, is_active, show_download_button, download_button_text, capture_page_button_text, capture_page_subtitle')
       .eq('slug', slug)
       .single()
 
@@ -76,7 +78,7 @@ export default function LeadMagnetPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError('')
-    if (!form.name.trim() || !form.email.trim() || !form.phone.trim() || !form.marketing_opt_in) {
+    if (!form.name.trim() || !form.email.trim() || !form.phone.trim()) {
       setError('Por favor preenche todos os campos e aceita as comunicações.')
       return
     }
@@ -92,6 +94,9 @@ export default function LeadMagnetPage() {
         setError(data.error || 'Erro ao submeter. Tenta novamente.')
         return
       }
+      setConfirmationRequired(data.confirmation_required === true)
+      setImmediateDownload(data.immediate_download === true)
+      setDownloadLabel(data.download_button_text || '')
       setFileUrl(data.file_url)
       setThankYou(data.thank_you_message)
       setStep('success')
@@ -287,12 +292,12 @@ export default function LeadMagnetPage() {
               <h2 style={{ fontSize: 24, fontWeight: 700, color: '#f1f5f9', marginBottom: 12 }}>
                 {thankYou || 'Obrigado!'}
               </h2>
-              {magnet?.show_success_message !== false && (
+              {!confirmationRequired && magnet?.show_success_message !== false && (
               <p style={{ color: '#94a3b8', fontSize: 15, marginBottom: 28 }}>
                 {magnet?.success_message || ""}
               </p>
               )}
-              {magnet?.show_download_button && fileUrl && (
+              {(immediateDownload || (!confirmationRequired && magnet?.show_download_button && fileUrl)) && (
                 <a
                   href={`/api/lm/download/${slug}`}
                   target="_blank"
@@ -308,11 +313,11 @@ export default function LeadMagnetPage() {
                     textDecoration: 'none',
                   }}
                 >
-                  {magnet?.download_button_text || '📥 Fazer Download'}
+                  {downloadLabel || magnet?.download_button_text || '📥 Fazer Download'}
                 </a>
               )}
 
-              {magnet?.show_download_button && (
+              {!confirmationRequired && magnet?.show_download_button && fileUrl && (
                 <p style={{ marginTop: 14, fontSize: 12, color: '#94a3b8' }}>
                   Se não abrir no teu browser, usa este link:{" "}
                   <a

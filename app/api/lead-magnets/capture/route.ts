@@ -1,3 +1,4 @@
+import { needsResourceConfirmation, privateResourcePath, resourceCopy, sendResourceConfirmation, unavailable } from '@/lib/server/leadMagnetResource'
 import { NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
@@ -48,6 +49,11 @@ export async function POST(req: Request) {
     }
 
     const isEvent = magnet.magnet_type === 'webinar' || magnet.magnet_type === 'event'
+    const gatedResource = needsResourceConfirmation(magnet)
+    const language = magnet.locale || body.language || req.headers.get('accept-language')
+    if (gatedResource && !privateResourcePath(magnet)) {
+      return NextResponse.json({ error: unavailable }, { status: 503 })
+    }
     const joinUrl = isEvent ? eventJoinUrl(magnet.event_config) : ''
 
     // Verificar se lead já existe (mesmo email + user_id)
@@ -70,7 +76,7 @@ export async function POST(req: Request) {
           source_card_id: magnet.card_id || null,
           lead_source: leadSource,
           lead_magnet_id: magnet.id,
-          marketing_opt_in: marketing_opt_in || false,
+          ...(gatedResource ? {} : { marketing_opt_in: marketing_opt_in === true }),
           consent_given: true,
           consent_timestamp: new Date().toISOString(),
         })
@@ -94,7 +100,7 @@ export async function POST(req: Request) {
           lead_source: leadSource,
           lead_magnet_id: magnet.id,
           consent_given: true,
-          marketing_opt_in: marketing_opt_in || false,
+          marketing_opt_in: !gatedResource && marketing_opt_in === true,
           consent_timestamp: new Date().toISOString(),
           consent_version: '1.0',
         }])
@@ -108,7 +114,7 @@ export async function POST(req: Request) {
 
     // O evento envia confirmação transacional. Os restantes tipos mantêm a condição legada.
     let confirmUrl: string | null = null
-    if ((isEvent || marketing_opt_in) && leadId && email) {
+    if (!gatedResource && (isEvent || marketing_opt_in) && leadId && email) {
       const { data: leadRow } = await supabaseAdmin
         .from('leads')
         .select('email_confirmed_at')
@@ -139,13 +145,13 @@ export async function POST(req: Request) {
       await supabaseAdmin.from('lead_activities').insert([{
         lead_id: leadId,
         user_id: magnet.user_id,
-        type: isEvent ? 'lead_magnet_registration' : 'lead_magnet_download',
-        title: isEvent ? `Inscrição: ${magnet.title}` : `📥 Recebeu "${magnet.title}"`,
+        type: isEvent || gatedResource ? 'lead_magnet_registration' : 'lead_magnet_download',
+        title: isEvent ? `Inscrição: ${magnet.title}` : gatedResource ? `Pedido: ${magnet.title}` : `📥 Recebeu "${magnet.title}"`,
         meta: {
           magnet_id: magnet.id,
           magnet_title: magnet.title,
           magnet_type: magnet.magnet_type,
-          ...(isEvent ? {} : { file_url: (magnet.file_url || '').trim() }),
+          ...((isEvent || gatedResource) ? {} : { file_url: (magnet.file_url || '').trim() }),
         },
       }])
     }
@@ -239,7 +245,19 @@ Kardme`
     }
 
         // Enviar email de boas-vindas à pessoa (se aceitou marketing)
-    if (!isEvent && marketing_opt_in && email && leadId) {
+    if (gatedResource) {
+      if (!leadId) return NextResponse.json({ error: unavailable }, { status: 503 })
+      try {
+        await sendResourceConfirmation({ db: supabaseAdmin, magnet, leadId, email, name, language,
+          marketing: marketing_opt_in === true, fromName: cardName })
+      } catch {
+        if (magnet.resource_delivery_mode !== 'immediate') {
+          return NextResponse.json({ error: unavailable }, { status: 503 })
+        }
+        console.warn('Immediate Lead Magnet confirmation email could not be sent')
+      }
+    }
+    if (!gatedResource && !isEvent && marketing_opt_in && email && leadId) {
       try {
         const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://www.kardme.com'
 
@@ -296,8 +314,11 @@ Kardme`
 
     return NextResponse.json({
       ok: true, lead_id: leadId,
-      file_url: isEvent ? '' : (magnet.file_url || '').trim(),
-      thank_you_message: isEvent ? eventSuccessMessage(magnet) : magnet.thank_you_message || 'Obrigado! O teu download está pronto.',
+      confirmation_required: gatedResource && magnet.resource_delivery_mode !== 'immediate',
+      immediate_download: gatedResource && magnet.resource_delivery_mode === 'immediate',
+      download_button_text: gatedResource ? magnet.download_button_text || resourceCopy(language).download : undefined,
+      file_url: isEvent || gatedResource ? '' : (magnet.file_url || '').trim(),
+      thank_you_message: gatedResource ? resourceCopy(language).checkEmail : isEvent ? eventSuccessMessage(magnet) : magnet.thank_you_message || 'Obrigado! O teu download está pronto.',
     }, { status: 200 })
 
   } catch (e: any) {
