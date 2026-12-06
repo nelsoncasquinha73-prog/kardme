@@ -1,3 +1,4 @@
+import type { KardmeAudience } from './kardmeNews'
 import { supabase } from '@/lib/supabaseClient'
 
 export const SEGMENT_COLORS = [
@@ -217,9 +218,11 @@ export async function sendBroadcast(
   subject: string,
   htmlBody: string,
   attachments?: import('./attachmentHelpers').AttachmentPayload[],
-  legacy?: { templateId?: string }
+  legacy?: { templateId?: string },
+  kardmeAudience?: KardmeAudience,
+  kardmeNewsConfirmed?: boolean
 ): Promise<{ sent: number; failed: number }> {
-  if (recipients.length === 0) {
+  if (recipients.length === 0 && kardmeAudience !== 'platform' && kardmeAudience !== 'both') {
     throw new Error('Sem destinatários')
   }
 
@@ -254,6 +257,8 @@ export async function sendBroadcast(
         htmlBody,
         attachments,
         legacy,
+        kardmeAudience,
+        kardmeNewsConfirmed,
       }),
     })
 

@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { isMailbox, openGmail, buildRawEmail, validAttachments } from '@/lib/server/gmailTransport'
 import { canSendMarketing, getOwnedLead } from '@/lib/server/emailAuthorization'
 import { processEmailTemplate } from '@/lib/processEmailTemplate'
+import { combineKardmeRecipients } from '@/lib/crm/kardmeNews'
+import { createKardmeUnsubscribeToken } from '@/lib/crm/kardmeUnsubscribe'
+import { requireKardmeSender } from '@/lib/security/requireKardmeSender'
 import { createClient } from '@supabase/supabase-js'
 
 function getAdminSupabase() {
@@ -33,15 +36,27 @@ function replacePlaceholders(html: string, name: string | null, email?: string):
 
 export async function POST(req: NextRequest) {
   try {
-    const { userId, broadcastId, recipients, subject, htmlBody, recipientLeadIds, attachments, legacy } = await req.json()
+    const { userId, broadcastId, recipients, subject, htmlBody, recipientLeadIds, attachments, legacy, kardmeAudience, kardmeNewsConfirmed } = await req.json()
 
-    if (!userId || !broadcastId || !recipients || !Array.isArray(recipients) || recipients.length === 0) {
+    const kardmeSend = kardmeAudience !== undefined
+      || (typeof userId === 'string' && userId === process.env.KARDME_EMAIL_ADMIN_USER_ID)
+    const includePlatform = kardmeAudience === 'platform' || kardmeAudience === 'both'
+    if (kardmeAudience !== undefined && !includePlatform && kardmeAudience !== 'crm') {
+      return NextResponse.json({ error: 'Origem dos destinatários inválida' }, { status: 400 })
+    }
+    if (includePlatform && (kardmeNewsConfirmed !== true || legacy)) {
+      return NextResponse.json({ error: 'Confirma a finalidade da mensagem no editor' }, { status: 400 })
+    }
+    if (!userId || !broadcastId || !Array.isArray(recipients) || (!includePlatform && recipients.length === 0)) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
     }
     if (typeof subject !== 'string' || !subject.trim() || /[\r\n]/.test(subject) || typeof htmlBody !== 'string' || !htmlBody.trim()) {
       return NextResponse.json({ error: 'Subject and htmlBody required' }, { status: 400 })
     }
 
+    if (kardmeSend && !legacy && !htmlBody.includes('{UNSUBSCRIBE_URL}')) {
+      return NextResponse.json({ error: 'Inclui um link de cancelamento na campanha' }, { status: 400 })
+    }
     if (!validAttachments(attachments ?? [])) {
       return NextResponse.json({ error: 'Anexos inválidos' }, { status: 400 })
     }
@@ -58,6 +73,11 @@ export async function POST(req: NextRequest) {
 
     if (authError || !authData?.user || authData.user.id !== userId) {
       return NextResponse.json({ error: 'Não autorizado' }, { status: 403 })
+    }
+
+    if (kardmeSend) {
+      const denied = await requireKardmeSender(req)
+      if (denied) return denied
     }
 
     const { data: ownedBroadcast, error: broadcastError } = await supabaseAdmin
@@ -85,6 +105,30 @@ export async function POST(req: NextRequest) {
       if (!template) return NextResponse.json({ error: 'Modelo indisponível' }, { status: 404 })
       templateId = template.id
     }
+    const crmRecipients = kardmeAudience === 'platform' ? [] : recipients
+      .map((email: string, index: number) => ({
+        email, leadId: recipientLeadIds?.[index] || null, name: null,
+      }))
+    const platformRecipients: Array<{ user_id: string; email: string }> = []
+    if (includePlatform) {
+      const pageSize = 500
+      for (let start = 0; ; start += pageSize) {
+        const { data, error } = await supabaseAdmin.rpc('kardme_news_recipients')
+          .order('user_id').range(start, start + pageSize - 1)
+        if (error || !data) {
+          return NextResponse.json({ error: 'Não foi possível verificar os clientes autorizados' }, { status: 500 })
+        }
+        platformRecipients.push(...data)
+        if (data.length < pageSize) break
+      }
+    }
+    const selected = kardmeSend
+      ? combineKardmeRecipients(crmRecipients.filter(r => typeof r.email === 'string'), platformRecipients)
+      : crmRecipients.map(crm => ({ email: crm.email, crm, platformUserId: null }))
+    if (kardmeSend && selected.length === 0) {
+      return NextResponse.json({ error: 'Sem destinatários autorizados para esta campanha' }, { status: 400 })
+    }
+
     const gmail = await openGmail(userId)
 
     let sent = 0
@@ -92,27 +136,46 @@ export async function POST(req: NextRequest) {
     const errors: string[] = []
     const attempted = new Set<string>()
 
-    for (let i = 0; i < recipients.length; i++) {
-      const requestedEmail = recipients[i]
-      const leadId = recipientLeadIds?.[i] || null
+    for (const { email: requestedEmail, crm, platformUserId } of selected) {
+      let leadId = crm?.leadId || null
+      let leadName: string | null = null
       let recipientEmail = ''
+      let claimed = false
+      let gmailStarted = false
 
       try {
         if (!isMailbox(requestedEmail)) continue
-        const pattern = requestedEmail.toLowerCase().replace(/[\\%_]/g, '\\$&')
-        const { data: reference, error: referenceError } = await supabaseAdmin.from('leads')
-          .select('id').eq('user_id', userId).ilike('email', pattern).limit(1).maybeSingle()
-        if (referenceError) throw referenceError
-        const lead = reference ? await getOwnedLead(userId, leadId || reference.id) : null
-        if (!lead || !isMailbox(lead.email?.trim()) || lead.email.trim().toLowerCase() !== requestedEmail.toLowerCase()) continue
-        recipientEmail = lead.email.trim()
-        const leadName = lead.name
+        if (kardmeSend) {
+          recipientEmail = requestedEmail
+          const { data: eligibility, error } = await supabaseAdmin.rpc('kardme_broadcast_recipient', {
+            sender_id: userId,
+            campaign_id: broadcastId,
+            recipient_email: recipientEmail,
+            crm_requested: crm !== null,
+            crm_lead_id: leadId,
+            platform_user_id: platformUserId,
+          }).maybeSingle<{ crm_allowed: boolean; platform_allowed: boolean }>()
+          if (error) throw new Error('Não foi possível verificar a autorização do destinatário')
+          if (!eligibility?.crm_allowed && !eligibility?.platform_allowed) continue
+          claimed = true
+          if (!eligibility.crm_allowed) leadId = null
+          if (leadId) leadName = (await getOwnedLead(userId, leadId))?.name ?? null
+        } else {
+          const pattern = requestedEmail.toLowerCase().replace(/[\\%_]/g, '\\$&')
+          const { data: reference, error: referenceError } = await supabaseAdmin.from('leads')
+            .select('id').eq('user_id', userId).ilike('email', pattern).limit(1).maybeSingle()
+          if (referenceError) throw referenceError
+          const lead = reference ? await getOwnedLead(userId, leadId || reference.id) : null
+          if (!lead || !isMailbox(lead.email?.trim()) || lead.email.trim().toLowerCase() !== requestedEmail.toLowerCase()) continue
+          recipientEmail = lead.email.trim()
+          leadName = lead.name
 
-        if (lead.marketing_opt_in !== true || !(await canSendMarketing(userId, recipientEmail))) continue
+          if (lead.marketing_opt_in !== true || !(await canSendMarketing(userId, recipientEmail))) continue
 
-        const normalizedEmail = recipientEmail.toLowerCase()
-        if (attempted.has(normalizedEmail)) continue
-        attempted.add(normalizedEmail)
+          const normalizedEmail = recipientEmail.toLowerCase()
+          if (attempted.has(normalizedEmail)) continue
+          attempted.add(normalizedEmail)
+        }
 
         let personalizedHtmlBody = legacy
           ? processEmailTemplate(htmlBody, { nome: leadName, email: recipientEmail })
@@ -125,8 +188,12 @@ export async function POST(req: NextRequest) {
         }
 
         // 3. Substituir URLs de unsubscribe
-        const unsubscribeUrl = `${process.env.NEXT_PUBLIC_APP_URL}/api/crm/email/unsubscribe?broadcastId=${broadcastId}&email=${encodeURIComponent(recipientEmail)}`
-        const managePreferencesUrl = `${process.env.NEXT_PUBLIC_APP_URL}/api/crm/email/preferences?broadcastId=${broadcastId}&email=${encodeURIComponent(recipientEmail)}`
+        const unsubscribeUrl = kardmeSend
+          ? `${process.env.NEXT_PUBLIC_APP_URL}/api/crm/email/unsubscribe?kardmeToken=${createKardmeUnsubscribeToken(
+              { broadcastId, senderId: userId, email: recipientEmail }, process.env.SUPABASE_SERVICE_ROLE_KEY!
+            )}`
+          : `${process.env.NEXT_PUBLIC_APP_URL}/api/crm/email/unsubscribe?broadcastId=${broadcastId}&email=${encodeURIComponent(recipientEmail)}`
+        const managePreferencesUrl = kardmeSend ? unsubscribeUrl : `${process.env.NEXT_PUBLIC_APP_URL}/api/crm/email/preferences?broadcastId=${broadcastId}&email=${encodeURIComponent(recipientEmail)}`
 
         personalizedHtmlBody = personalizedHtmlBody
           .replace('{UNSUBSCRIBE_URL}', unsubscribeUrl)
@@ -135,6 +202,7 @@ export async function POST(req: NextRequest) {
         const deliveredSubject = legacy ? subject.replace('{nome}', () => leadName || '').replace(/[\r\n]/g, ' ') : subject
         const raw = buildRawEmail({ fromEmail: gmail.senderEmail, fromName: senderName, to: recipientEmail,
           subject: deliveredSubject, htmlBody: personalizedHtmlBody, unsubscribeUrl, attachments })
+        gmailStarted = true
         const messageId = await gmail.sendRaw(raw)
         console.log(`[SUCCESS] Email sent to ${recipientEmail}, messageId: ${messageId}`)
 
@@ -194,18 +262,37 @@ export async function POST(req: NextRequest) {
         sent++
       } catch (err: any) {
         failed++
+        // A transport error may arrive after acceptance. Keep the claim in that case.
+        if (claimed && (!gmailStarted || [400, 401, 403, 404, 429].includes(err?.response?.status))) {
+          const { error } = await supabaseAdmin.from('kardme_broadcast_claims')
+            .delete().eq('broadcast_id', broadcastId).eq('email', recipientEmail)
+          if (error) console.error('[SEND-BROADCAST] Não foi possível libertar a reserva do destinatário')
+        }
         const errMsg = err?.message || String(err)
         console.error(`[FAILED] ${recipientEmail}: ${errMsg}`)
         errors.push(`${recipientEmail}: ${errMsg}`)
       }
     }
 
-    const newStatus = sent > 0 ? 'sent' : 'draft'
+    if (kardmeSend && sent === 0) {
+      return NextResponse.json({
+        error: failed ? 'Falha ao enviar a campanha' : 'Sem destinatários autorizados que ainda não tenham recebido esta campanha',
+        sent, failed,
+      }, { status: failed ? 500 : 400 })
+    }
 
-    await supabaseAdmin
-      .from('email_broadcasts')
-      .update({ status: newStatus, sent_at: sent > 0 ? new Date().toISOString() : null, total_recipients: sent })
-      .eq('id', broadcastId)
+    const campaignUpdate: { status: string; sent_at: string | null; total_recipients?: number } = {
+      status: sent > 0 ? 'sent' : 'draft',
+      sent_at: sent > 0 ? new Date().toISOString() : null,
+    }
+    if (kardmeSend) {
+      const { count, error } = await supabaseAdmin.from('email_broadcast_recipients')
+        .select('email', { count: 'exact', head: true }).eq('broadcast_id', broadcastId).eq('status', 'sent')
+      if (!error && typeof count === 'number') campaignUpdate.total_recipients = count
+    } else {
+      campaignUpdate.total_recipients = sent
+    }
+    await supabaseAdmin.from('email_broadcasts').update(campaignUpdate).eq('id', broadcastId)
 
     if (sent === 0) {
       return NextResponse.json({ error: 'Nenhum email foi enviado', sent, failed, errors }, { status: 500 })

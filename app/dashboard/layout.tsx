@@ -120,6 +120,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { label: 'Loja de Templates', href: '/admin/catalog', icon: FiShoppingCart },
     { label: 'Cupões', href: '/admin/coupons', icon: FiTag },
     { label: 'Configurações', href: '/admin/settings', icon: FiSettings },
+    { label: 'Comunicações do Kardme', href: '/dashboard/settings', icon: FiMail },
   ], [])
 
   // MENU DO CLIENTE (original)
@@ -137,6 +138,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { label: 'nav.plans', href: '/dashboard/plans', icon: FiCreditCard },
     { label: 'nav.billing', href: '/dashboard/settings/billing', icon: FiCreditCard },
     { label: 'nav.profile', href: '/dashboard/perfil', icon: FiUser },
+    { label: 'nav.settings', href: '/dashboard/settings', icon: FiSettings },
   ], [state.isPro])
 
   // ESCOLHER MENU

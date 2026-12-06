@@ -6,6 +6,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import ThemeSwitcher from '@/components/auth/ThemeSwitcher'
 import { supabase } from '@/lib/supabaseClient'
+import { KARDME_NEWS_TEXT, KARDME_NEWS_VERSION } from '@/lib/crm/kardmeNews'
 import { useRouter } from 'next/navigation'
 import PhoneInput from 'react-phone-input-2'
 import 'react-phone-input-2/lib/style.css'
@@ -121,6 +122,7 @@ export default function SignupPage() {
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [newsOptIn, setNewsOptIn] = useState(false)
   const [loading, setLoading] = useState(false)
   const [ok, setOk] = useState<string | null>(null)
 
@@ -143,6 +145,7 @@ export default function SignupPage() {
         email,
         password,
         options: {
+          data: newsOptIn ? { kardme_news_consent: KARDME_NEWS_VERSION } : undefined,
           emailRedirectTo: `${window.location.origin}/welcome`,
         },
       })
@@ -276,6 +279,12 @@ export default function SignupPage() {
                             minLength={6}
                           />
                         </div>
+
+                        <label style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 16 }}>
+                          <input type="checkbox" checked={newsOptIn}
+                            onChange={event => setNewsOptIn(event.target.checked)} />
+                          {KARDME_NEWS_TEXT}
+                        </label>
 
                         <button type="submit" className="btn-default" disabled={loading}>
                           {loading ? 'A criar...' : t.submitButton}

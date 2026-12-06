@@ -7,6 +7,7 @@ import { createEmailTemplate, updateEmailTemplate } from '@/lib/crm/emailTemplat
 import { parseVideoLink, getVimeoThumbnail } from '@/lib/crm/videoLinkParser'
 import { generateThumbnailFromVideoUrl } from '@/lib/crm/videoThumbnailFromUrl'
 import EmailTextBlockEditor from './EmailTextBlockEditor'
+import type { KardmeAudience } from '@/lib/crm/kardmeNews'
 import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabaseClient'
 import { useToast } from '@/lib/toast-context'
@@ -82,6 +83,11 @@ export default function EmailCampaignEditor({ userId, broadcastId: initialBroadc
   const [aiError, setAIError] = useState<string | null>(null)
   const [showPreviewModal, setShowPreviewModal] = useState(false)
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null)
+  const [canSelectKardmeAudience, setCanSelectKardmeAudience] = useState(false)
+  const [kardmeAudience, setKardmeAudience] = useState<KardmeAudience>('crm')
+  const [kardmeNewsConfirmed, setKardmeNewsConfirmed] = useState(false)
+  const includePlatform = canSelectKardmeAudience && kardmeAudience !== 'crm'
+  const includeCrm = !canSelectKardmeAudience || kardmeAudience !== 'platform'
   const [showSendModal, setShowSendModal] = useState(false)
   const [sendingTest, setSendingTest] = useState(false)
   const [sending, setSending] = useState(false)
@@ -290,6 +296,22 @@ export default function EmailCampaignEditor({ userId, broadcastId: initialBroadc
     }
   }
 
+  useEffect(() => {
+    if (!showSendModal) return
+    let active = true
+    async function checkAccess() {
+      const { data } = await supabase.auth.getSession()
+      if (!data.session || data.session.user.id !== userId) return
+      const response = await fetch('/api/crm/email/kardme-audience', {
+        headers: { Authorization: `Bearer ${data.session.access_token}` },
+        cache: 'no-store',
+      })
+      if (active) setCanSelectKardmeAudience(response.ok)
+    }
+    void checkAccess().catch(() => { if (active) setCanSelectKardmeAudience(false) })
+    return () => { active = false }
+  }, [showSendModal, userId])
+
   async function handleSend() {
     if (!title.trim() || !subject.trim()) {
       addToast('Preenche título e assunto', 'error')
@@ -305,6 +327,8 @@ export default function EmailCampaignEditor({ userId, broadcastId: initialBroadc
       addToast('Confirma primeiro o cartão remetente', 'error')
       return
     }
+
+    if (includePlatform && !kardmeNewsConfirmed) return
 
     setSending(true)
     try {
@@ -341,11 +365,11 @@ export default function EmailCampaignEditor({ userId, broadcastId: initialBroadc
           .map((l: any) => String(l.email).trim().toLowerCase())
       )
 
-      recipients = recipients.filter(r =>
-        authorizedEmails.has(r.email.trim().toLowerCase())
-      )
+      recipients = includeCrm ? recipients.filter(r =>
+        typeof r.email === 'string' && authorizedEmails.has(r.email.trim().toLowerCase())
+      ) : []
 
-      if (recipients.length === 0) {
+      if (recipients.length === 0 && includeCrm) {
         addToast('Sem destinatários autorizados para marketing', 'error')
         setSending(false)
         return
@@ -392,7 +416,11 @@ export default function EmailCampaignEditor({ userId, broadcastId: initialBroadc
       // Render blocks to HTML for email
       const htmlBody = generateEmailHtmlBody(blocks, subject, preheader, bcastId)
       
-      const result: { sent: number; failed: number } = await sendBroadcast(userId, bcastId, recipients, subject, htmlBody)
+      const result: { sent: number; failed: number } = await sendBroadcast(
+        userId, bcastId, recipients, subject, htmlBody,
+        undefined, undefined, canSelectKardmeAudience ? kardmeAudience : undefined,
+        includePlatform ? kardmeNewsConfirmed : undefined
+      )
       addToast(`✅ ${result.sent} emails enviados!`, 'success')
       setShowSendModal(false)
       setSelectedLeadId(null)
@@ -1255,7 +1283,23 @@ export default function EmailCampaignEditor({ userId, broadcastId: initialBroadc
           <div style={{ background: '#0f172a', borderRadius: 12, padding: 24, maxWidth: 500, width: '90%', color: '#fff', maxHeight: '85vh', overflowY: 'auto', boxSizing: 'border-box' }}>
             <h3 style={{ fontSize: 18, fontWeight: 900, marginBottom: 16 }}>📧 Enviar Campanha</h3>
 
-            <div style={{ marginBottom: 20 }}>
+            {canSelectKardmeAudience && (
+              <div style={{ marginBottom: 16 }}>
+                <label>
+                  Origem dos destinatários
+                  <select value={kardmeAudience} onChange={event => {
+                    setKardmeAudience(event.target.value as KardmeAudience)
+                    setKardmeNewsConfirmed(false)
+                  }}>
+                    <option value="crm">Contactos do meu CRM</option>
+                    <option value="platform">Clientes registados no Kardme</option>
+                    <option value="both">Ambos</option>
+                  </select>
+                </label>
+              </div>
+            )}
+
+            {includeCrm && <div style={{ marginBottom: 20 }}>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 8, color: 'rgba(255,255,255,0.7)' }}>Enviar para:</label>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
@@ -1280,9 +1324,9 @@ export default function EmailCampaignEditor({ userId, broadcastId: initialBroadc
                   <span>Email manual</span>
                 </label>
               </div>
-            </div>
+            </div>}
 
-            {sendingTo === 'audience' && (
+            {includeCrm && sendingTo === 'audience' && (
               <div style={{ marginBottom: 16 }}>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 8, color: 'rgba(255,255,255,0.7)' }}>
                   Selecionar Audiências
@@ -1320,7 +1364,7 @@ export default function EmailCampaignEditor({ userId, broadcastId: initialBroadc
               </div>
             )}
 
-            {sendingTo === 'individual' && (
+            {includeCrm && sendingTo === 'individual' && (
               <div style={{ marginBottom: 16 }}>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 8, color: 'rgba(255,255,255,0.7)' }}>
                   Selecionar lead
@@ -1352,7 +1396,7 @@ export default function EmailCampaignEditor({ userId, broadcastId: initialBroadc
               </div>
             )}
 
-            {sendingTo === 'manual' && (
+            {includeCrm && sendingTo === 'manual' && (
               <div style={{ marginBottom: 16 }}>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 8, color: 'rgba(255,255,255,0.7)' }}>
                   Email manual
@@ -1373,6 +1417,14 @@ export default function EmailCampaignEditor({ userId, broadcastId: initialBroadc
                   }}
                 />
               </div>
+            )}
+
+            {includePlatform && (
+              <label style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 16 }}>
+                <input type="checkbox" checked={kardmeNewsConfirmed}
+                  onChange={event => setKardmeNewsConfirmed(event.target.checked)} />
+                Confirmo que esta mensagem se enquadra na autorização para novidades, workshops, formações e atualizações do Kardme.
+              </label>
             )}
 
             <div style={{ marginBottom: 16 }}>
@@ -1472,9 +1524,10 @@ export default function EmailCampaignEditor({ userId, broadcastId: initialBroadc
               <button 
                 onClick={() => handleSend()} 
                 disabled={sending || 
-                  (sendingTo === 'audience' && selectedAudiences.size === 0) || 
-                  (sendingTo === 'individual' && !selectedLeadId) ||
-                  (sendingTo === 'manual' && !manualEmail.trim()) ||
+                  (includeCrm && sendingTo === 'audience' && selectedAudiences.size === 0) ||
+                  (includeCrm && sendingTo === 'individual' && !selectedLeadId) ||
+                  (includeCrm && sendingTo === 'manual' && !manualEmail.trim()) ||
+                  (includePlatform && !kardmeNewsConfirmed) ||
                   !bulkEmailCardId
                 } 
                 style={{ flex: 1, padding: '10px 16px', borderRadius: 8, border: 'none', background: '#3b82f6', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: sending ? 0.6 : 1 }}>
