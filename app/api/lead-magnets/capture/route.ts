@@ -3,14 +3,10 @@ import { NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { sendEmail } from '@/lib/email'
-import { eventJoinUrl, eventSuccessMessage } from '@/lib/crm/leadMagnetEvent'
-
-function escapeEventEmail(value: string) {
-  return value.replace(/[&<>"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[character]!)
-}
-
-
-
+import { visibleLeadMagnetSuccessText } from '@/lib/crm/leadMagnetSuccess'
+import { eventJoinUrl } from '@/lib/crm/leadMagnetEvent'
+import { legacyLeadMagnetResource } from '@/lib/crm/leadMagnetDelivery'
+import { campaignEmailBody, escapeCampaignEmail } from '@/lib/server/leadMagnetCampaignEmail'
 
 function normalizeEmailBody(body: string): string {
   if (!body) return ""
@@ -50,6 +46,7 @@ export async function POST(req: Request) {
 
     const isEvent = magnet.magnet_type === 'webinar' || magnet.magnet_type === 'event'
     const gatedResource = needsResourceConfirmation(magnet)
+    const legacyResource = legacyLeadMagnetResource(magnet)
     const language = magnet.locale || body.language || req.headers.get('accept-language')
     if (gatedResource && !privateResourcePath(magnet)) {
       return NextResponse.json({ error: unavailable }, { status: 503 })
@@ -145,13 +142,13 @@ export async function POST(req: Request) {
       await supabaseAdmin.from('lead_activities').insert([{
         lead_id: leadId,
         user_id: magnet.user_id,
-        type: isEvent || gatedResource ? 'lead_magnet_registration' : 'lead_magnet_download',
-        title: isEvent ? `Inscrição: ${magnet.title}` : gatedResource ? `Pedido: ${magnet.title}` : `📥 Recebeu "${magnet.title}"`,
+        type: legacyResource ? 'lead_magnet_download' : 'lead_magnet_registration',
+        title: isEvent ? `Inscrição: ${magnet.title}` : legacyResource ? `📥 Recebeu "${magnet.title}"` : `Pedido: ${magnet.title}`,
         meta: {
           magnet_id: magnet.id,
           magnet_title: magnet.title,
           magnet_type: magnet.magnet_type,
-          ...((isEvent || gatedResource) ? {} : { file_url: (magnet.file_url || '').trim() }),
+          ...(legacyResource ? { file_url: legacyResource } : {}),
         },
       }])
     }
@@ -210,26 +207,24 @@ Kardme`
 
     if (isEvent && email && leadId) {
       try {
-        const escapedName = escapeEventEmail(name)
-        const introduction = `Olá ${escapedName}, recebemos a tua inscrição em ${escapeEventEmail(magnet.title)}.`
+        const escapedName = escapeCampaignEmail(name)
+        const introduction = `Olá ${escapedName}, recebemos a tua inscrição em ${escapeCampaignEmail(magnet.title)}.`
         const confirmation = confirmUrl
-          ? `<p><a href="${escapeEventEmail(confirmUrl)}" style="display:inline-block;padding:12px 16px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:800">Confirmar email</a></p>`
+          ? `<p><a href="${escapeCampaignEmail(confirmUrl)}" style="display:inline-block;padding:12px 16px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:800">Confirmar email</a></p>`
           : ''
-        const customBody = marketing_opt_in === true && magnet.welcome_email_body
-          ? normalizeEmailBody(magnet.welcome_email_body
-            .replace(/\{\{?\s*nome\s*\}?\}/gi, () => escapedName)
-            .replace(/\{\{?\s*link\s*\}?\}/gi, () => escapeEventEmail(joinUrl)))
-          : ''
+        const customBody = magnet.welcome_email_body
+          ? campaignEmailBody(magnet.welcome_email_body, { nome: name, link: joinUrl }, slug)
+          : `<p>${introduction}</p>`
         const participation = joinUrl
-          ? `<p><a href="${escapeEventEmail(joinUrl)}">Aceder ao evento</a></p>`
+          ? `<p><a href="${escapeCampaignEmail(joinUrl)}">Aceder ao evento</a></p>`
           : ''
         const footer = confirmUrl
-          ? `<p>Se o botão de confirmação não abrir, copia esta ligação:<br/>${escapeEventEmail(confirmUrl)}</p>`
+          ? `<p>Se o botão de confirmação não abrir, copia esta ligação:<br/>${escapeCampaignEmail(confirmUrl)}</p>`
           : ''
         await sendEmail({
           to: email,
-          subject: (marketing_opt_in === true && magnet.welcome_email_subject) || `Inscrição recebida: ${magnet.title}`,
-          html: `<p>${introduction}</p>` + confirmation + customBody + participation + footer,
+          subject: magnet.welcome_email_subject || `Inscrição recebida: ${magnet.title}`,
+          html: customBody + confirmation + participation + footer,
           fromName: cardName,
         })
         await supabaseAdmin.from('lead_activities').insert([{
@@ -259,32 +254,32 @@ Kardme`
     }
     if (!gatedResource && !isEvent && marketing_opt_in && email && leadId) {
       try {
-        const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://www.kardme.com'
-
-        // Usar template personalizado ou default
         const isRaffle = magnet.magnet_type === 'raffle'
         const isWheel = magnet.magnet_type === 'wheel'
-        const defaultSubject = isRaffle ? `🎰 A tua participação no sorteio: ${magnet.title}` : isWheel ? `🎡 O teu resultado na roleta: ${magnet.title}` : `📥 O teu recurso: ${magnet.title}`
+        const defaultSubject = isRaffle ? `🎰 A tua participação no sorteio: ${magnet.title}`
+          : isWheel ? `🎡 O teu resultado na roleta: ${magnet.title}`
+          : legacyResource ? `📥 O teu recurso: ${magnet.title}` : `Obrigado pelo teu interesse: ${magnet.title}`
         const defaultBody = isWheel
-          ? `Olá ${name},\n\nObrigado por participares na roleta "${magnet.title}"!\n\n${wheel_prize ? `O teu resultado foi: 🎡 ${wheel_prize}` : ''}\n\nMelhores cumprimentos`
+          ? 'Olá {nome},\n\nObrigado por participares na roleta!\n\nO teu resultado foi: {premio}'
           : isRaffle
-          ? `Olá ${name},\n\nObrigado por participares no sorteio "${magnet.title}"!\n\nO teu número da sorte é: 🎰 ${number_chosen}\n\nGuarda este email — se fores o vencedor entraremos em contacto contigo.\n\nBoa sorte!\n\nMelhores cumprimentos`
-          : `Olá ${name},\n\nObrigado pelo teu interesse!\n\nAqui está o link para o teu recurso "${magnet.title}":\n${(magnet.file_url || '').trim()}\n\nPodes fazer download a qualquer momento.\n\nMelhores cumprimentos`
+          ? 'Olá {nome},\n\nObrigado por participares no sorteio!\n\nO teu número da sorte é: {numero}\n\nSe fores o vencedor entraremos em contacto contigo. Boa sorte!'
+          : 'Olá {nome},\n\nObrigado pelo teu interesse!'
 
         const emailSubject = magnet.welcome_email_subject || defaultSubject
-        let emailBody = (magnet.welcome_email_body || defaultBody)
-          .replace(/\{\{?\s*nome\s*\}?\}|$\s*nome\s*$/gi, name)
-          .replace(/\{\{?\s*link\s*\}?\}|$\s*link\s*$/gi, magnet.file_url || '')
-          .replace(/\{\{?\s*numero\s*\}?\}|$\s*numero\s*$/gi, number_chosen ? String(number_chosen) : '')
-          .replace(/\{\{?\s*premio\s*\}?\}|$\s*premio\s*$/gi, wheel_prize ? String(wheel_prize) : '')
-        
-        // Normaliza o body para HTML com parágrafos
-        emailBody = normalizeEmailBody(emailBody)
+        const template = magnet.welcome_email_body || defaultBody
+        let emailBody = campaignEmailBody(template, {
+          nome: name, link: legacyResource,
+          numero: number_chosen == null ? '' : String(number_chosen),
+          premio: wheel_prize == null ? '' : String(wheel_prize),
+        }, legacyResource ? undefined : slug)
+        if (legacyResource && !emailBody.includes(escapeCampaignEmail(legacyResource))) {
+          emailBody += `<p><a href="${escapeCampaignEmail(legacyResource)}">Descarregar recurso</a></p>`
+        }
 
         // Anexar botão de confirmação de email (se aplicável)
         if (confirmUrl) {
           emailBody += `
-<p style="margin-top:16px">Para receberes o conteúdo e futuras atualizações, confirma o teu email:</p>
+<p style="margin-top:16px">Confirma o teu endereço de email:</p>
 <p><a href="${confirmUrl}" style="display:inline-block;padding:12px 16px;border-radius:10px;background:#3b82f6;color:#fff;text-decoration:none;font-weight:800">Confirmar email</a></p>
 <p style="font-size:12px;opacity:0.7">Se não conseguires clicar, copia e cola este link no browser:<br/>${confirmUrl}</p>
 `
@@ -306,7 +301,7 @@ Kardme`
           lead_id: leadId,
           user_id: magnet.user_id,
           type: 'welcome_email_sent',
-          title: '📧 Email de boas-vindas enviado com o recurso',
+          title: '📧 Email de boas-vindas enviado',
           meta: { magnet_title: magnet.title },
         }])
       } catch (_) {}
@@ -317,8 +312,9 @@ Kardme`
       confirmation_required: gatedResource && magnet.resource_delivery_mode !== 'immediate',
       immediate_download: gatedResource && magnet.resource_delivery_mode === 'immediate',
       download_button_text: gatedResource ? magnet.download_button_text || resourceCopy(language).download : undefined,
-      file_url: isEvent || gatedResource ? '' : (magnet.file_url || '').trim(),
-      thank_you_message: gatedResource ? resourceCopy(language).checkEmail : isEvent ? eventSuccessMessage(magnet) : magnet.thank_you_message || 'Obrigado! O teu download está pronto.',
+      file_url: legacyResource,
+      confirmation_message: gatedResource ? resourceCopy(language).checkEmail : undefined,
+      thank_you_message: visibleLeadMagnetSuccessText(magnet),
     }, { status: 200 })
 
   } catch (e: any) {

@@ -79,7 +79,8 @@ export type LeadMagnet = {
   custom_type_label?: string | null
   show_download_button?: boolean
   download_button_text?: string
-  success_message?: string
+  show_success_message?: boolean | null
+  success_message?: string | null
 }
 
 export async function getLeadMagnets(userId: string): Promise<LeadMagnet[]> {

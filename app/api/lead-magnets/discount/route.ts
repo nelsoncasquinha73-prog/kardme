@@ -1,8 +1,9 @@
+import { campaignEmailBody } from '@/lib/server/leadMagnetCampaignEmail'
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { sendEmail } from '@/lib/email'
 import { ownsCard } from '@/lib/server/emailAuthorization'
-import { convertTextToHtml, isMailbox } from '@/lib/server/gmailTransport'
+import { isMailbox } from '@/lib/server/gmailTransport'
 
 export async function POST(request: Request) {
   const { slug, email, name, phone, consent } = await request.json().catch(() => ({})) || {}
@@ -34,13 +35,13 @@ export async function POST(request: Request) {
 
   if (magnet.welcome_email_body && magnet.discount_config?.code) {
     try {
-      const escapedName = (name || 'Utilizador').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-      const body = magnet.welcome_email_body.replaceAll('{codigo}', () => magnet.discount_config.code)
-        .replaceAll('{nome}', () => escapedName)
+      const html = campaignEmailBody(magnet.welcome_email_body, {
+        nome: name || 'Utilizador', codigo: magnet.discount_config.code,
+      }, slug)
       await sendEmail({
         to: email,
         subject: magnet.welcome_email_subject || magnet.title,
-        html: convertTextToHtml(body),
+        html,
       })
     } catch {
       return NextResponse.json({ error: 'Não foi possível enviar o código' }, { status: 502 })

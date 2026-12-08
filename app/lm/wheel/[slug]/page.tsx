@@ -3,12 +3,13 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { useParams } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
+import { type LeadMagnetSuccessFields, visibleLeadMagnetSuccessText } from '@/lib/crm/leadMagnetSuccess'
 import styles from './wheel.module.css'
 import PremiumWheelCanvas from '@/components/PremiumWheelCanvas'
 
 interface WheelSlice { id: string; label: string; color: string; is_prize: boolean }
 interface WheelConfig { slices: WheelSlice[]; capture_before_spin: boolean; max_spins_per_email: number }
-interface LeadMagnet { id: string; title: string; description?: string; cover_image_url?: string; thank_you_message?: string; wheel_config: WheelConfig; user_id: string; slug: string; capture_page_title?: string; capture_page_subtitle?: string; capture_page_image?: string; capture_page_button_text?: string }
+interface LeadMagnet extends LeadMagnetSuccessFields { id: string; title: string; description?: string; cover_image_url?: string; thank_you_message?: string; wheel_config: WheelConfig; user_id: string; slug: string; capture_page_title?: string; capture_page_subtitle?: string; capture_page_image?: string; capture_page_button_text?: string }
 
 const DEFAULT_SLICES: WheelSlice[] = [
   { id: '1', label: '🏆 Prémio Principal', color: '#f59e0b', is_prize: true },
@@ -75,6 +76,7 @@ export default function WheelPage() {
   const animFrameRef = useRef<number>(0)
   const lastRenderRef = useRef(0)
   const [magnet, setMagnet] = useState<LeadMagnet | null>(null)
+  const successMessage = magnet ? visibleLeadMagnetSuccessText(magnet) : ''
   const [loading, setLoading] = useState(true)
   const [spinning, setSpinning] = useState(false)
   const [result, setResult] = useState<WheelSlice | null>(null)
@@ -326,9 +328,9 @@ export default function WheelPage() {
               <>
                 <div className={styles.resultIcon}>😔</div>
                 <h2 className={styles.resultTitle}>Não foi desta vez...</h2>
-                <p className={styles.resultMessage}>{magnet.thank_you_message || 'Obrigado por participares! Fica atento às próximas oportunidades.'}</p>
               </>
             )}
+            {successMessage && <p className={styles.resultMessage} style={{ whiteSpace: 'pre-wrap' }}>{successMessage}</p>}
           </div>
         )}
         {step === 'result' && !result && exhausted && (

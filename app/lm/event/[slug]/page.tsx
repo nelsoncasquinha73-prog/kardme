@@ -246,7 +246,7 @@ export default function EventLandingPage() {
             <div style={{ fontSize: 16, fontWeight: 800, color: '#22c55e', marginBottom: 8 }}>
               ✓ Inscrição confirmada!
             </div>
-            {successMessage && <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.75)' }}>{successMessage}</p>}
+            {successMessage && <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.75)', whiteSpace: 'pre-wrap' }}>{successMessage}</p>}
           </div>
         )}
       </div>

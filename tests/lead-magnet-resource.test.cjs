@@ -99,6 +99,8 @@ function fixture(overrides = {}, transport = false) {
     '@supabase/supabase-js': { createClient: () => client },
     '@/lib/supabaseAdmin': { supabaseAdmin: client },
     '@/lib/supabaseServer': { supabaseServer: client },
+    '@/lib/server/emailAuthorization': { ownsCard: async () => true },
+    '@/lib/server/gmailTransport': { isMailbox: value => typeof value === 'string' && value.includes('@') },
     '@/lib/email': { sendEmail: async message => { messages.push(message) } },
   }
   if (transport) delete externals['@/lib/email']
@@ -278,6 +280,128 @@ test('immediate campaign shows the download directly while confirmed campaign re
   assert.match(messages[0].html, /Confirmar email/)
   assert.doesNotMatch(messages[0].html, /Descarregar|private:\/\//)
   assert.equal((await load(download).GET(new Request(base), context('fixture'))).status, 302)
+})
+
+test('success visibility stays independent of registration and resource delivery', async () => {
+  const success_message = '  Obrigado!\nAté já.  '
+  for (const magnet_type of ['ebook', 'event', 'webinar', 'form', 'checklist', 'raffle', 'wheel', 'discount']) {
+    for (const show_success_message of [false, true]) {
+      const file_url = magnet_type === 'ebook' ? 'private://owner/file_url/fixture.pdf' : null
+      const { load } = fixture({ magnet_type, file_url, success_message, show_success_message, show_download_button: true })
+      const response = await load(capture).POST(submit('pt'))
+      assert.equal(response.status, 200, magnet_type)
+      const body = await response.json()
+      assert.equal(body.thank_you_message, show_success_message ? success_message : '', magnet_type)
+      assert.equal(body.confirmation_required, magnet_type === 'ebook', magnet_type)
+      assert.equal(Boolean(body.confirmation_message), magnet_type === 'ebook', magnet_type)
+      assert.equal(body.immediate_download, false, magnet_type)
+      assert.equal(body.file_url, '', magnet_type)
+    }
+  }
+})
+
+test('legacy and new campaigns without files deliver only relevant email links and copy', async () => {
+  const personalBody = '<p>Olá {nome}, <strong>mensagem do cliente</strong>.</p><p><a href="https://docs.example.invalid/info">Informações</a></p>'
+  const oldDownload = '<p><a href="https://www.kardme.com/api/lm/download/fixture">Descarregar o PDF</a></p>'
+  for (const magnet_type of ['ebook', 'guide', 'checklist', 'event', 'webinar', 'form', 'discount', 'raffle', 'wheel', 'custom']) {
+    const isEvent = ['event', 'webinar'].includes(magnet_type)
+    const isForm = magnet_type === 'form'
+    const isDiscount = magnet_type === 'discount'
+    for (const legacy of [false, true]) {
+      const fixtureBody = legacy ? personalBody + oldDownload + '<p><a href="{link}">Ligação</a></p>' : undefined
+      const { load, messages } = fixture({
+        magnet_type, file_url: legacy && isEvent ? 'https://storage.example.invalid/stale.pdf' : null,
+        show_download_button: true,
+        welcome_email_subject: legacy ? 'Assunto do cliente' : undefined,
+        welcome_email_body: fixtureBody,
+        event_config: { joinUrl: 'https://meeting.example.invalid/room?pwd=valid&source=email' },
+        discount_config: { code: 'CUPAO' },
+        form_fields: [{ id: 'name', type: 'text' }, { id: 'email', type: 'email' }],
+      })
+      const route = isForm ? 'app/api/lead-magnets/submit-form/route.ts'
+        : isDiscount ? 'app/api/lead-magnets/discount/route.ts' : capture
+      const request = isForm || isDiscount ? new Request(base, {
+        method: 'POST', headers: { Origin: base },
+        body: JSON.stringify({ slug: 'fixture', marketing_opt_in: true, consent: true,
+          name: 'Ana', email: 'test@example.invalid', formData: { name: 'Ana', email: 'test@example.invalid' } }),
+      }) : submit('pt', !isEvent, 'Ana')
+      const response = await load(route).POST(request)
+      assert.equal(response.status, 200, magnet_type)
+      const result = await response.json()
+      assert.ok(!result.file_url && !result.immediate_download && !result.download_button_text, magnet_type)
+      for (const { html, subject } of messages) {
+        assert.doesNotMatch(html, /\/api\/lm\/(?:download|resource-confirmation)|href=""|\{link\}|stale\.pdf/i, magnet_type)
+        if (legacy) {
+          assert.equal(subject, 'Assunto do cliente')
+          assert.ok(html.includes(personalBody.replace('{nome}', 'Ana')), magnet_type)
+        }
+        if (!isDiscount) assert.match(html, /\/api\/confirm-email\?token=[a-f0-9]{48}/, magnet_type)
+        if (isEvent) assert.match(html, /meeting\.example\.invalid\/room\?pwd=valid&amp;source=email/, magnet_type)
+      }
+      assert.equal(messages.length, isDiscount && !legacy ? 0 : 1, magnet_type)
+    }
+  }
+})
+
+test('a personalized subject that matches an old preset stays exact', async () => {
+  for (const welcome_email_subject of ['📚 O teu e-book está pronto!', '✅ A tua checklist está pronta!']) {
+    const { load, messages } = fixture({
+      file_url: null, welcome_email_subject,
+      welcome_email_body: 'Olá {nome},\n\nPodes fazer download a qualquer momento.\n\nConsulta os materiais da outra sessão.',
+    })
+    assert.equal((await load(capture).POST(submit('pt', true, 'Ana'))).status, 200)
+    assert.equal(messages[0].subject, welcome_email_subject)
+    assert.match(messages[0].html, /Podes fazer download a qualquer momento/)
+    assert.doesNotMatch(messages[0].html, /href="[^"]*\/api\/lm\/download/)
+  }
+})
+
+test('custom external links survive the campaign filter and the transactional HTML sanitizer', async () => {
+  const partner = 'https://partner.example/api/lm/download/fixture'
+  const nested = 'https://partner.example/docs/api/lm/download/fixture'
+  const otherCampaign = 'https://www.kardme.com/api/lm/download/other'
+  const obsolete = 'https://www.kardme.com/api/lm/download/fixture'
+  const confirmationLink = 'https://www.kardme.com/api/lm/resource-confirmation?token=other-campaign'
+  for (const file_url of [null, 'private://owner/file_url/fixture.pdf']) {
+    const { load, messages } = fixture({
+      file_url,
+      resource_delivery_mode: file_url ? 'confirmed' : undefined,
+      welcome_email_body: `<p>Documentação <a href="${partner}">Guia do parceiro</a> ${nested}</p><p><a href="${otherCampaign}">Outro evento</a> <a href="${confirmationLink}">Confirmar acesso</a></p><p><a href="${obsolete}">Ligação antiga</a></p>`,
+    })
+    assert.equal((await load(capture).POST(submit('pt', true, 'Ana'))).status, 200)
+    const { html } = messages[0]
+    assert.ok(html.includes(`href="${partner}"`))
+    assert.ok(html.includes(nested))
+    assert.ok(html.includes(`href="${otherCampaign}"`))
+    assert.ok(html.includes(`href="${confirmationLink}"`))
+    assert.ok(!html.includes(obsolete))
+  }
+})
+
+test('legacy form downloads require a usable resource and the configured public button', async () => {
+  for (const [file_url, show_download_button, expected] of [
+    ['https://storage.example.invalid/document.pdf', true, true],
+    ['https://storage.example.invalid/document.pdf', false, false],
+    ['https://www.kardme.com/api/lm/download/fixture', true, false],
+    ['not a URL', true, false],
+  ]) {
+    const { load, messages } = fixture({
+      magnet_type: 'form', file_url, show_download_button, welcome_email_body: 'Mensagem do cliente',
+      form_fields: [{ id: 'name', type: 'text' }, { id: 'email', type: 'email' }],
+    })
+    const response = await load('app/api/lead-magnets/submit-form/route.ts').POST(new Request(base, {
+      method: 'POST', headers: { Origin: base },
+      body: JSON.stringify({ slug: 'fixture', formData: { name: 'Ana', email: 'test@example.invalid' } }),
+    }))
+    assert.equal(response.status, 200)
+    const result = await response.json()
+    assert.equal(result.immediate_download, expected)
+    assert.equal(Boolean(result.download_button_text), expected)
+    const validResource = file_url.includes('storage.example.invalid')
+    assert.equal(messages[0].html.includes('Descarregar recurso'), validResource)
+    const resource = await load(download).GET(new Request(base), context('fixture'))
+    assert.equal(resource.status, validResource ? 302 : 404)
+  }
 })
 
 test('legacy campaign keeps its configured immediate behavior until cutover', async () => {

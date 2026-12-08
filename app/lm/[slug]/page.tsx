@@ -22,15 +22,12 @@ type LeadMagnet = {
   capture_page_image: string | null
   cover_image_url: string | null
   magnet_type: MagnetType
-  thank_you_message: string | null
   is_active: boolean
   custom_type_label?: string | null
   show_download_button?: boolean
   download_button_text?: string
   capture_page_button_text?: string | null
   capture_page_subtitle?: string | null
-  success_message?: string | null
-  show_success_message?: boolean
 }
 
 export default function LeadMagnetPage() {
@@ -42,6 +39,7 @@ export default function LeadMagnetPage() {
   const [notFound, setNotFound] = useState(false)
   const [step, setStep] = useState<'form' | 'success'>('form')
   const [submitting, setSubmitting] = useState(false)
+  const [confirmationMessage, setConfirmationMessage] = useState('')
   const [confirmationRequired, setConfirmationRequired] = useState(false)
   const [immediateDownload, setImmediateDownload] = useState(false)
   const [downloadLabel, setDownloadLabel] = useState('')
@@ -59,7 +57,7 @@ export default function LeadMagnetPage() {
   async function loadMagnet() {
     const { data, error } = await supabasePublic
       .from('lead_magnets')
-      .select('id, title, capture_page_title, description, capture_page_image, cover_image_url, magnet_type, thank_you_message, is_active, show_download_button, download_button_text, capture_page_button_text, capture_page_subtitle')
+      .select('id, title, capture_page_title, description, capture_page_image, cover_image_url, magnet_type, is_active, show_download_button, download_button_text, capture_page_button_text, capture_page_subtitle')
       .eq('slug', slug)
       .single()
 
@@ -99,6 +97,7 @@ export default function LeadMagnetPage() {
       setImmediateDownload(data.immediate_download === true)
       setDownloadLabel(data.download_button_text || '')
       setFileUrl(data.file_url)
+      setConfirmationMessage(data.confirmation_message || '')
       setThankYou(data.thank_you_message)
       setStep('success')
     } catch {
@@ -294,13 +293,14 @@ export default function LeadMagnetPage() {
           ) : (
             <div style={{ textAlign: 'center' }}>
               <div style={{ fontSize: 64, marginBottom: 16 }}>🎉</div>
-              <h2 style={{ fontSize: 24, fontWeight: 700, color: '#f1f5f9', marginBottom: 12 }}>
-                {thankYou || 'Obrigado!'}
-              </h2>
-              {!confirmationRequired && magnet?.show_success_message !== false && (
-              <p style={{ color: '#94a3b8', fontSize: 15, marginBottom: 28 }}>
-                {magnet?.success_message || ""}
-              </p>
+              {['event', 'webinar'].includes(magnet?.magnet_type || '') && <h2>Inscrição confirmada!</h2>}
+              {confirmationMessage && (
+                <p style={{ color: '#f1f5f9', fontSize: 16 }}>{confirmationMessage}</p>
+              )}
+              {thankYou && (
+                <p style={{ color: '#94a3b8', fontSize: 15, marginBottom: 28, whiteSpace: 'pre-wrap' }}>
+                  {thankYou}
+                </p>
               )}
               {(immediateDownload || (!confirmationRequired && magnet?.show_download_button && fileUrl)) && (
                 <a

@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
+import { type LeadMagnetSuccessFields, visibleLeadMagnetSuccessText } from '@/lib/crm/leadMagnetSuccess'
 import styles from './discount.module.css'
 
-interface LeadMagnet {
+interface LeadMagnet extends LeadMagnetSuccessFields {
   id: string
   title: string
   description: string | null
@@ -25,6 +26,7 @@ export default function DiscountPage() {
   const params = useParams()
   const slug = Array.isArray((params as any).slug) ? (params as any).slug[0] : (params as any).slug
   const [magnet, setMagnet] = useState<LeadMagnet | null>(null)
+  const successMessage = magnet ? visibleLeadMagnetSuccessText(magnet) : ''
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [consent, setConsent] = useState(false)
@@ -113,7 +115,7 @@ export default function DiscountPage() {
       <div className={styles.container}>
         <div className={styles.successCard}>
           <h2 className={styles.successTitle}>🎉 Parabéns!</h2>
-          <p className={styles.successMessage}>{magnet.thank_you_message}</p>
+          {successMessage && <p className={styles.successMessage} style={{ whiteSpace: 'pre-wrap' }}>{successMessage}</p>}
 
           <div className={styles.discountBox}>
             <div className={styles.discountLabel}>Código de Desconto</div>

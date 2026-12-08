@@ -1,4 +1,5 @@
 import DOMPurify from 'isomorphic-dompurify'
+import { isCurrentCampaignDownload } from '@/lib/crm/leadMagnetDelivery'
 
 const resourceMarker = /\{\{?\s*link\s*\}\}?/gi
 const nameMarker = /\{\{?\s*nome\s*\}\}?/gi
@@ -17,18 +18,18 @@ function comparableUrl(value: string) {
   }
 }
 
-function resourceReference(value: string, source: string) {
-  if (value.includes('private://')) return true
+function resourceReference(value: string, source: string, slug?: string) {
+  if (isCurrentCampaignDownload(value, slug) || value.includes('private://')) return true
   if (value.replace(resourceMarker, '') !== value) return true
   return Boolean(source) && comparableUrl(value) === comparableUrl(source)
 }
 
-function cleanText(value: string, source: string, name: string) {
+function cleanText(value: string, source: string, name: string, slug?: string) {
   return value.replace(resourceMarker, '')
     .replace(/(?:https?:\/\/|private:\/\/)[^\s<>"']+/gi, match => {
       const ending = match.match(/[.,!?)]+$/)?.[0] || ''
       const link = ending ? match.slice(0, -ending.length) : match
-      return resourceReference(link, source) ? ending : match
+      return resourceReference(link, source, slug) ? ending : match
     })
     .replace(nameMarker, () => name)
 }
@@ -37,7 +38,7 @@ export function resourceEmailSubject(value: string, source: string, name: string
   return cleanText(value, source, name).replace(/[\r\n]+/g, ' ').trim()
 }
 
-export function resourceEmailContent(value: string, source: string, name: string, introduction: string, cta: string) {
+export function resourceEmailContent(value: string, source: string, name: string, introduction: string, cta: string, slug?: string) {
   const hasMarkup = /<\/?[a-z][^>]*>/i.test(value)
   const input = hasMarkup ? value : value.trim().split(/\n\s*\n/).filter(Boolean)
     .map(part => '<p>' + part.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>') + '</p>').join('')
@@ -55,7 +56,7 @@ export function resourceEmailContent(value: string, source: string, name: string
       for (const [property, value] of safe) element.style.setProperty(property, value)
     }
     const href = element.getAttribute('href')
-    if (element.tagName === 'A' && href && resourceReference(href, source)) {
+    if (element.tagName === 'A' && href && resourceReference(href, source, slug)) {
       element.remove()
     } else if (element.tagName === 'A' && href && !/^(?:https?:\/\/|mailto:|tel:)/i.test(href)) {
       element.removeAttribute('href')
@@ -68,7 +69,7 @@ export function resourceEmailContent(value: string, source: string, name: string
     if (!greeting && original.trim()) {
       greeting = /^(?:olá|car[oa]|prezad[oa]|hello|hi|dear|hola|bonjour|cher|chère|hallo|liebe|ciao|gentile|مرحبًا|أهلًا)(?:\s|[!,]|$)/iu.test(original.trim()) ? node : wrapper
     }
-    node.textContent = cleanText(original, source, name)
+    node.textContent = cleanText(original, source, name, slug)
   }
   // Promote an authored opening greeting to the first block; keep the rest of the copy in place.
   let opening = ''

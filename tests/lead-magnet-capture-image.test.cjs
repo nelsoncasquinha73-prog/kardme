@@ -22,6 +22,7 @@ function load(path, imports, globals = {}) {
     process: { env: {} }, console: { log() {}, error() {} },
     require(name) {
       if (Object.hasOwn(imports, name)) return imports[name]
+      if (name === '@/lib/crm/leadMagnetDelivery') return load('lib/crm/leadMagnetDelivery.ts', {})
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
       if (name === '@/lib/server/leadMagnetResource') throw new Error('Public API must not import the email module')
       if (name.endsWith('.css')) return new Proxy({}, { get: (_, property) => property })
@@ -47,6 +48,7 @@ function hooks() {
         }]
       },
       useCallback: fn => fn,
+      useRef: current => ({ current }),
       useEffect() {},
     },
   }
@@ -80,6 +82,7 @@ function editorFixture(type, image, id = 'NEW') {
     react: state.api,
     '@/lib/toast-context': { useToast: () => ({ addToast: message => notices.push(message) }) },
     '@/lib/supabaseClient': { supabase: { from: () => query } },
+    '@/lib/crm/leadMagnetSuccess': load('lib/crm/leadMagnetSuccess.ts', {}),
     '@/lib/crm/leadMagnetNames': existsSync(namesPath) ? load(namesPath, {}) : {},
   }, { fetch: (...args) => fetchUpload(...args), setTimeout() {} })
   function render() {
@@ -228,4 +231,74 @@ test('the public metadata endpoint returns event images without loading email co
   const response = await GET(new Request('https://app.example.invalid'), { params: Promise.resolve({ slug: 'fixture' }) })
   assert.equal(response.status, 200)
   assert.equal((await response.json()).capture_page_image, imageUrl)
+})
+
+test('the editor saves the exact success message and false on create and update', async () => {
+  const text = '  Obrigado!\nAté já.  '
+  for (const type of ['ebook', 'event', 'webinar', 'form', 'checklist', 'raffle', 'wheel', 'discount']) {
+    for (const id of ['NEW', 'existing']) {
+      const fixture = editorFixture(type, null, id)
+      fixture.render().find(node => node.type === 'textarea' && node.props.value === '' &&
+        node.props.rows === (type === 'webinar' ? 4 : 3) &&
+        String(node.props.onChange).includes("'success_message'")).props.onChange({ target: { value: text } })
+      fixture.render().find(node => node.type === 'input' &&
+        String(node.props.onChange).includes("'show_success_message'")).props.onChange({ target: { checked: false } })
+      await fixture.save().props.onClick()
+      assert.equal(fixture.writes[0][1].success_message, text, type)
+      assert.equal(fixture.writes[0][1].show_success_message, false, type)
+    }
+  }
+})
+
+test('a new campaign without custom success copy saves an empty message to bypass the schema default', async () => {
+  for (const type of ['ebook', 'event', 'webinar', 'form', 'checklist', 'raffle', 'wheel', 'discount']) {
+    const fixture = editorFixture(type, null)
+    await fixture.save().props.onClick()
+    assert.equal(fixture.writes[0][1].success_message, '', type)
+  }
+})
+
+test('public success views keep legacy and current campaign copy separate from download controls', () => {
+  const success = load('lib/crm/leadMagnetSuccess.ts', {})
+  const legacyDownload = 'O teu recurso está pronto para download.'
+  const personal = '  Obrigado pela inscrição!\nAté já.  '
+  for (const [type, page, succeeded] of [
+    ['ebook', sharedPage, { 3: 'success' }],
+    ['guide', sharedPage, { 3: 'success' }],
+    ['checklist', sharedPage, { 3: 'success' }],
+    ['custom', sharedPage, { 3: 'success' }],
+    ['event', dedicatedPage, { 4: true }],
+    ['webinar', dedicatedPage, { 4: true }],
+    ['form', 'app/lm/form/[slug]/page.tsx', { 3: true }],
+    ['discount', 'app/lm/discount/[slug]/page.tsx', { 4: true }],
+    ['raffle', 'app/lm/raffle/[slug]/page.tsx', { 2: false, 4: true }],
+    ['wheel', 'app/lm/wheel/[slug]/page.tsx', { 5: 'result', 10: true }],
+  ]) {
+    for (const options of [{}, { success_message: '' }, { show_success_message: true, success_message: personal },
+      { show_success_message: false, success_message: personal }]) {
+      const magnet = {
+        title: 'Campanha', magnet_type: type, slug: 'fixture', is_active: true,
+        file_url: null, show_download_button: true,
+        thank_you_message: legacyDownload, capture_page_success_message: legacyDownload,
+        ...options,
+      }
+      const state = hooks()
+      const { default: PublicPage } = load(page, {
+        react: state.api,
+        'next/navigation': { useParams: () => ({ slug: 'fixture' }) },
+        '@supabase/supabase-js': { createClient: () => ({}) },
+        '@/lib/crm/leadMagnets': { MAGNET_TYPE_LABELS: {} },
+        '@/lib/crm/leadMagnetEvent': { eventJoinUrl: () => null },
+        '@/lib/crm/leadMagnetSuccess': success,
+      })
+      const message = success.visibleLeadMagnetSuccessText(magnet)
+      Object.assign(state.values, { 0: magnet, 1: false }, succeeded)
+      if (page === sharedPage) state.values[10] = message
+      if (page === dedicatedPage) state.values[5] = message
+      const result = treeNodes(PublicPage())
+      assert.equal(result.some(node => node.props.children === personal), options.show_success_message === true, type)
+      assert.equal(result.some(node => node.props.children === legacyDownload), options.success_message === undefined, type)
+      assert.ok(!result.some(node => String(node.props.href).includes('/api/lm/download/')), type)
+    }
+  }
 })

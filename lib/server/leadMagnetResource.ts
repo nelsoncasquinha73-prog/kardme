@@ -52,7 +52,7 @@ function formatName(value: string, locale: string) {
 
 export async function sendResourceConfirmation(params: {
   db: SupabaseClient
-  magnet: { id: string; user_id: string; title: string; file_url?: string | null; welcome_email_body?: string; welcome_email_subject?: string; resource_transactional_copy_reviewed?: boolean; resource_delivery_mode?: string | null }
+  magnet: { id: string; slug: string; user_id: string; title: string; file_url?: string | null; welcome_email_body?: string; welcome_email_subject?: string; resource_transactional_copy_reviewed?: boolean; resource_delivery_mode?: string | null }
   leadId: string
   email: string
   name: string
@@ -85,7 +85,7 @@ export async function sendResourceConfirmation(params: {
   const introduction = magnet.resource_delivery_mode === 'immediate' ? messages.checkEmail : messages.introduction
   const opening = `<p>${messages.greeting} ${escapeHtml(name)},</p><p>${introduction}</p>`
   const cta = `<p>${resourceButton(link.toString(), messages.button)}</p>`
-  const content = resourceEmailContent(copyReviewed ? magnet.welcome_email_body || '' : '', source, name, opening, cta)
+  const content = resourceEmailContent(copyReviewed ? magnet.welcome_email_body || '' : '', source, name, opening, cta, magnet.slug)
   try {
     await sendEmail({
       to: email,

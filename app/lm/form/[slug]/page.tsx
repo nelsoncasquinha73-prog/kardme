@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
 import { LeadMagnet, FormField } from '@/lib/crm/leadMagnets'
+import { visibleLeadMagnetSuccessText } from '@/lib/crm/leadMagnetSuccess'
 import styles from './form.module.css'
 
 export default function FormPage() {
@@ -171,6 +172,7 @@ export default function FormPage() {
   }
 
   if (submitted) {
+    const successMessage = visibleLeadMagnetSuccessText(magnet)
     return (
       <div className={styles.container}>
         <div className={styles.card} style={{ position: 'relative' }}>
@@ -205,7 +207,8 @@ export default function FormPage() {
             ✕
           </button>
           <h1>✅ Obrigado!</h1>
-          <p>{confirmationMessage || magnet.capture_page_success_message || magnet.thank_you_message || 'A tua resposta foi guardada com sucesso.'}</p>
+          {confirmationMessage && <p>{confirmationMessage}</p>}
+          {successMessage && <p style={{ whiteSpace: 'pre-wrap' }}>{successMessage}</p>}
           {downloadLabel && <a className={styles.submitButton} href={`/api/lm/download/${encodeURIComponent(slug)}`}>{downloadLabel}</a>}
         </div>
       </div>

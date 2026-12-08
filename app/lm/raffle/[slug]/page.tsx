@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
+import { type LeadMagnetSuccessFields, visibleLeadMagnetSuccessText } from '@/lib/crm/leadMagnetSuccess'
 import styles from './raffle.module.css'
 
 interface RaffleConfig {
@@ -12,7 +13,7 @@ interface RaffleConfig {
   winning_numbers?: number[]
 }
 
-interface LeadMagnet {
+interface LeadMagnet extends LeadMagnetSuccessFields {
   id: string
   title: string
   description?: string
@@ -45,6 +46,7 @@ export default function RafflePage() {
   const slug = params.slug as string
 
   const [magnet, setMagnet] = useState<LeadMagnet | null>(null)
+  const successMessage = magnet ? visibleLeadMagnetSuccessText(magnet) : ''
   const [entries, setEntries] = useState<RaffleEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -198,7 +200,7 @@ export default function RafflePage() {
           <div style={{ fontSize: 64, marginBottom: 16 }}>🎰</div>
           <h1>✅ Estás dentro!</h1>
           <div className={styles.successNumber}>{modal.number}</div>
-          <p>{magnet.thank_you_message || 'A tua participação foi registada. Boa sorte!'}</p>
+          {successMessage && <p style={{ whiteSpace: 'pre-wrap' }}>{successMessage}</p>}
         </div>
       </div>
     </div>

@@ -1,3 +1,5 @@
+import { legacyLeadMagnetResource } from '@/lib/crm/leadMagnetDelivery'
+import { campaignEmailBody, escapeCampaignEmail } from '@/lib/server/leadMagnetCampaignEmail'
 import { needsResourceConfirmation, privateResourcePath, resourceCopy, sendResourceConfirmation, unavailable } from '@/lib/server/leadMagnetResource'
 import { supabaseServer } from '@/lib/supabaseServer'
 import { sendEmail } from '@/lib/email'
@@ -109,7 +111,7 @@ export async function POST(request: Request) {
     // 1) Buscar o lead magnet
     const { data: magnet, error: magnetError } = await supabase
       .from('lead_magnets')
-      .select('id, user_id, title, card_id, welcome_email_subject, welcome_email_body, file_url, form_fields, magnet_type, resource_delivery_mode, resource_transactional_copy_reviewed, download_button_text')
+      .select('id, slug, user_id, title, card_id, welcome_email_subject, welcome_email_body, file_url, form_fields, magnet_type, resource_delivery_mode, resource_transactional_copy_reviewed, download_button_text, show_download_button')
       .eq('slug', slug)
       .eq('is_active', true)
       .single()
@@ -125,6 +127,7 @@ export async function POST(request: Request) {
     const { name: leadName, email: leadEmail, phone: leadPhone } = extractLeadInfo(formData, magnet.form_fields as any)
 
     const language = request.headers.get('accept-language')
+    const legacyResource = legacyLeadMagnetResource(magnet)
     const gatedResource = needsResourceConfirmation(magnet)
     if (gatedResource && (!privateResourcePath(magnet) || !leadEmail)) {
       return NextResponse.json({ error: unavailable }, { status: 503 })
@@ -280,18 +283,14 @@ export async function POST(request: Request) {
       try {
         const subject = magnet.welcome_email_subject || 'Obrigado pela tua candidatura!'
         const bodyTemplate = magnet.welcome_email_body || 'Recebemos a tua candidatura com sucesso. Em breve entraremos em contacto.'
-        const link = magnet.file_url || ''
-        const body = bodyTemplate
-          .replace(/\{\{?\s*nome\s*\}?\}|$\s*nome\s*$/gi, leadName)
-          .replace(/\{\{?\s*link\s*\}?\}|$\s*link\s*$/gi, link)
-          .replace(/\{\{?\s*numero\s*\}?\}|$\s*numero\s*$/gi, '')
-          .replace(/\{\{?\s*premio\s*\}?\}|$\s*premio\s*$/gi, '')
+        const body = campaignEmailBody(bodyTemplate, { nome: leadName, link: legacyResource }, legacyResource ? undefined : slug)
+        const download = legacyResource && !body.includes(escapeCampaignEmail(legacyResource))
+          ? `<p><a href="${escapeCampaignEmail(legacyResource)}">Descarregar recurso</a></p>` : ''
 
-        const htmlBody =
-          normalizeEmailBody(body) +
+        const htmlBody = body + download +
           (confirmUrl
             ? `
-<p style="margin-top:16px">Para receberes o conteúdo e futuras atualizações, confirma o teu email:</p>
+<p style="margin-top:16px">Confirma o teu endereço de email:</p>
 <p><a href="${confirmUrl}" style="display:inline-block;padding:12px 16px;border-radius:10px;background:#3b82f6;color:#fff;text-decoration:none;font-weight:800">Confirmar email</a></p>
 <p style="font-size:12px;opacity:0.7">Se não conseguires clicar, copia e cola este link no browser:<br/>${confirmUrl}</p>
 `
@@ -333,9 +332,15 @@ export async function POST(request: Request) {
       ])
     }
 
-    return NextResponse.json({ ok: true, leadId, ...(gatedResource ? { confirmation_message: resourceCopy(language).checkEmail,
-        immediate_download: magnet.resource_delivery_mode === 'immediate',
-        download_button_text: magnet.download_button_text || resourceCopy(language).download } : {}) }, { status: 200 })
+    const immediateDownload = gatedResource
+      ? magnet.resource_delivery_mode === 'immediate'
+      : Boolean(legacyResource && magnet.show_download_button)
+    return NextResponse.json({
+      ok: true, leadId,
+      confirmation_message: gatedResource ? resourceCopy(language).checkEmail : undefined,
+      immediate_download: immediateDownload,
+      download_button_text: immediateDownload ? magnet.download_button_text || resourceCopy(language).download : undefined,
+    }, { status: 200 })
   } catch (error: any) {
     console.error('Error in POST /api/lead-magnets/submit-form:', error)
     return NextResponse.json(

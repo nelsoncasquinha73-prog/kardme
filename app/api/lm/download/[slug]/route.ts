@@ -1,3 +1,4 @@
+import { legacyLeadMagnetResource } from '@/lib/crm/leadMagnetDelivery'
 import { digest, needsResourceConfirmation, noStore, privateResourcePath, resourceBucket, validToken } from '@/lib/server/leadMagnetResource'
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
@@ -44,6 +45,6 @@ export async function GET(
     return NextResponse.redirect(result.data.signedUrl, { status: 302, headers: noStore })
   }
 
-  const url = (magnet.file_url || '').trim()
-  return NextResponse.redirect(url, 302)
+  const url = legacyLeadMagnetResource(magnet)
+  return url ? NextResponse.redirect(url, 302) : new Response(null, { status: 404, headers: noStore })
 }

@@ -12,7 +12,9 @@ import ChecklistConfigurator from './ChecklistConfigurator'
 import DiscountConfigurator from './DiscountConfigurator'
 import { getInternalName, webinarUpdatePayload } from '@/lib/crm/leadMagnetNames'
 
-interface LeadMagnet {
+import { leadMagnetSuccessText, type LeadMagnetSuccessFields } from '@/lib/crm/leadMagnetSuccess'
+
+interface LeadMagnet extends LeadMagnetSuccessFields {
   id: string
   slug: string
   user_id: string
@@ -35,8 +37,6 @@ interface LeadMagnet {
   capture_page_success_message: string
   show_download_button: boolean
   download_button_text: string
-  success_message?: string
-  show_success_message?: boolean
   leads_count: number
   created_at: string
   updated_at: string
@@ -82,33 +82,17 @@ const PRESETS: Record<string, Partial<LeadMagnet>> = {
     capture_page_title: 'Descarrega o E-book Gratuito',
     capture_page_subtitle: 'Aprende as melhores práticas com este guia completo',
     capture_page_button_text: 'Receber E-book',
-    welcome_email_subject: '📚 O teu e-book está pronto!',
-    welcome_email_body: `Olá {nome},
-
-Obrigado pelo teu interesse!
-
-Aqui está o link para o teu e-book:
-{link}
-
-Podes fazer download a qualquer momento.
-
-Melhores cumprimentos`,
-    thank_you_message: 'Obrigado! O teu e-book está a ser enviado para o teu email.',
+    welcome_email_subject: '',
+    welcome_email_body: '',
+    thank_you_message: '',
   },
   checklist: {
     capture_page_title: 'Descarrega a Checklist',
     capture_page_subtitle: 'Não percas nenhum passo importante',
     capture_page_button_text: 'Receber Checklist',
-    welcome_email_subject: '✅ A tua checklist está pronta!',
-    welcome_email_body: `Olá {nome},
-
-Aqui está a checklist que pediste:
-{link}
-
-Usa-a para garantir que não esqueces nada!
-
-Melhores cumprimentos`,
-    thank_you_message: 'Perfeito! A checklist foi enviada para o teu email.',
+    welcome_email_subject: '',
+    welcome_email_body: '',
+    thank_you_message: '',
   },
   wheel: {
     capture_page_title: 'Tenta a Tua Sorte na Roleta!',
@@ -325,6 +309,8 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
           ? magnet.resource_delivery_mode || 'confirmed'
           : null,
         thank_you_message: magnet.thank_you_message,
+        success_message: isNew ? magnet.success_message ?? '' : magnet.success_message,
+        show_success_message: magnet.show_success_message,
         capture_page_title: magnet.capture_page_title,
         capture_page_subtitle: magnet.capture_page_subtitle,
         capture_page_image: magnet.capture_page_image,
@@ -447,8 +433,6 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
             form_fields: magnet.form_fields,
             cover_image_url: magnet.cover_image_url,
             show_download_button: magnet.show_download_button,
-            success_message: magnet.success_message,
-            show_success_message: magnet.show_success_message,
           } : {}),
           magnet_type: magnet.magnet_type,
           card_id: magnet.card_id,
@@ -460,6 +444,8 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
           resource_transactional_copy_reviewed: magnet.resource_transactional_copy_reviewed === true,
           download_button_text: magnet.download_button_text,
           thank_you_message: magnet.thank_you_message,
+          success_message: magnet.success_message ?? null,
+          show_success_message: magnet.show_success_message,
           capture_page_title: magnet.capture_page_title,
           capture_page_subtitle: magnet.capture_page_subtitle,
           capture_page_image: magnet.capture_page_image,
@@ -632,11 +618,11 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
                   <div className={styles.sectionContent}>
                     <div className={styles.field}>
                       <label>Mensagem</label>
-                      <textarea value={(magnet as any).success_message || ''} onChange={(e) => handleChange('success_message' as any, e.target.value)} rows={4} />
+                      <textarea value={leadMagnetSuccessText(magnet)} onChange={(e) => handleChange('success_message', e.target.value)} rows={4} />
                     </div>
                     <div className={styles.field}>
                       <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                        <input type="checkbox" checked={(magnet as any).show_success_message !== false} onChange={(e) => handleChange('show_success_message' as any, e.target.checked)} style={{ width: 18, height: 18 }} />
+                        <input type="checkbox" checked={magnet.show_success_message !== false} onChange={(e) => handleChange('show_success_message', e.target.checked)} style={{ width: 18, height: 18 }} />
                         <span>Mostrar mensagem de sucesso</span>
                       </label>
                     </div>
@@ -1124,33 +1110,22 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
             {showSections.success && (
               <div className={styles.sectionContent}>
                 <div className={styles.field}>
-                  <label>Mensagem</label>
-                  <textarea
-                    value={magnet.thank_you_message}
-                    onChange={(e) => handleChange('thank_you_message', e.target.value)}
-                    placeholder="Ex: Obrigado! O teu e-book está a ser enviado."
-                    rows={4}
-                  />
-                </div>
-
-                <div className={styles.field}>
-                <div className={styles.field}>
-                  <label style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer'}}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
                     <input
                       type="checkbox"
                       checked={magnet.show_success_message !== false}
                       onChange={(e) => handleChange('show_success_message', e.target.checked)}
-                      style={{width:18,height:18,cursor:'pointer',accentColor:'#6366f1'}}
+                      style={{ width: 18, height: 18, cursor: 'pointer', accentColor: '#6366f1' }}
                     />
                     <span>Mostrar mensagem de sucesso</span>
                   </label>
                 </div>
 
-                                  <label>Mensagem de Sucesso (página pública)</label>
+                <div className={styles.field}>
+                  <label>Mensagem de sucesso (página pública)</label>
                   <textarea
-                    value={magnet.success_message || ''}
+                    value={leadMagnetSuccessText(magnet)}
                     onChange={(e) => handleChange('success_message', e.target.value)}
-                    placeholder="Ex: O teu recurso está pronto para download."
                     rows={3}
                   />
                 </div>
@@ -1166,7 +1141,7 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
                     minHeight: '40px',
                     border: '1px solid #334155'
                   }}>
-                    {magnet.success_message || '(vazio)'}
+                    {magnet.show_success_message !== false && leadMagnetSuccessText(magnet)}
                   </div>
                 </div>
 
