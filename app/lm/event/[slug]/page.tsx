@@ -62,6 +62,7 @@ export default function EventLandingPage() {
   if (error) return <div className={styles.container}>Erro: {error}</div>
   if (!magnet) return <div className={styles.container}>Lead magnet não encontrado</div>
 
+  const captureImage = magnet.capture_page_image || magnet.cover_image_url
   const cfg = magnet.event_config || {}
   const joinUrl = eventJoinUrl(cfg)
   const showCta = cfg.showCtaButton && cfg.ctaUrl
@@ -69,6 +70,8 @@ export default function EventLandingPage() {
   return (
     <div className={styles.container}>
       <div className={styles.card}>
+        {captureImage && <img className={styles.image} src={captureImage} alt={magnet.title || 'Evento'} />}
+
         {/* HERO */}
         <div className={styles.hero}>
           <h1 className={styles.title}>{magnet.title || 'Evento'}</h1>

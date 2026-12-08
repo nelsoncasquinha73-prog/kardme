@@ -1,4 +1,4 @@
-import { resourceBucket } from '@/lib/server/leadMagnetResource'
+import { resourceBucket } from '@/lib/server/leadMagnetResourcePolicy'
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 

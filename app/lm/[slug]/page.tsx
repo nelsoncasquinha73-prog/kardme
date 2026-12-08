@@ -19,6 +19,7 @@ type LeadMagnet = {
   title: string
   capture_page_title?: string | null
   description: string | null
+  capture_page_image: string | null
   cover_image_url: string | null
   magnet_type: MagnetType
   thank_you_message: string | null
@@ -58,7 +59,7 @@ export default function LeadMagnetPage() {
   async function loadMagnet() {
     const { data, error } = await supabasePublic
       .from('lead_magnets')
-      .select('id, title, capture_page_title, description, cover_image_url, magnet_type, thank_you_message, is_active, show_download_button, download_button_text, capture_page_button_text, capture_page_subtitle')
+      .select('id, title, capture_page_title, description, capture_page_image, cover_image_url, magnet_type, thank_you_message, is_active, show_download_button, download_button_text, capture_page_button_text, capture_page_subtitle')
       .eq('slug', slug)
       .single()
 
@@ -123,6 +124,10 @@ export default function LeadMagnetPage() {
     </div>
   )
 
+  const captureImage = magnet && ['event', 'webinar'].includes(magnet.magnet_type)
+    ? magnet.capture_page_image || magnet.cover_image_url
+    : magnet?.cover_image_url
+
   return (
     <div style={{
       minHeight: '100vh',
@@ -143,11 +148,11 @@ export default function LeadMagnetPage() {
         overflow: 'hidden',
       }}>
 
-        {magnet?.cover_image_url && (
+        {captureImage && (
           <div style={{ width: '100%', overflow: 'hidden', borderRadius: '24px 24px 0 0' }}>
             <img
-              src={magnet.cover_image_url}
-              alt={magnet.title}
+              src={captureImage}
+              alt={magnet?.title || ''}
               style={{ width: '100%', height: 'auto', display: 'block' }}
             />
           </div>

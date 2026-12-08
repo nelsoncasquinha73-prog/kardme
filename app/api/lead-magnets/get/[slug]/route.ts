@@ -1,4 +1,4 @@
-import { needsResourceConfirmation } from '@/lib/server/leadMagnetResource'
+import { needsResourceConfirmation } from '@/lib/server/leadMagnetResourcePolicy'
 import { supabaseServer } from '@/lib/supabaseServer'
 import { NextResponse } from 'next/server'
 

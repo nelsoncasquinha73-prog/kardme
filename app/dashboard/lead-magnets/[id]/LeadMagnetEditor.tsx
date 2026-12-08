@@ -173,6 +173,7 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
   const [magnet, setMagnet] = useState<LeadMagnet>(initialMagnet)
   const [savedMagnet, setSavedMagnet] = useState<LeadMagnet>(initialMagnet)
   const [isSaving, setIsSaving] = useState(false)
+  const [isUploadingEventImage, setIsUploadingEventImage] = useState(false)
   const [hasChanges, setHasChanges] = useState(false)
   type CardOption = { id: string; name: string | null }
 
@@ -251,8 +252,40 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
   }
 
 
+  async function uploadEventImage(input: HTMLInputElement) {
+    const file = input.files?.[0]
+    if (!file || isUploadingEventImage) return
+    input.value = ''
+
+    if (file.size > 5 * 1024 * 1024) {
+      alert(`❌ Imagem muito grande!\n\nTamanho: ${(file.size / (1024 * 1024)).toFixed(2)}MB\nMáximo permitido: 5MB\n\nPor favor, redimensiona a imagem e tenta novamente.`)
+      return
+    }
+
+    setIsUploadingEventImage(true)
+    try {
+      const body = new FormData()
+      body.append('file', file)
+      body.append('type', 'capture_page_image')
+      const response = await fetch('/api/lead-magnets/upload', {
+        method: 'POST',
+        body,
+        headers: { 'x-user-id': userId },
+      })
+      const data = await response.json().catch(() => null)
+      if (!response.ok || typeof data?.url !== 'string' || !data.url) {
+        throw new Error(data?.error || 'Erro ao carregar a imagem')
+      }
+      handleChange('capture_page_image', data.url)
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : 'Erro ao carregar a imagem', 'error')
+    } finally {
+      setIsUploadingEventImage(false)
+    }
+  }
+
   const handleTypeChange = (typeId: string) => {
-    if (typeId === magnet.magnet_type) return
+    if (typeId === magnet.magnet_type || isUploadingEventImage) return
     console.log('handleTypeChange typeId:', typeId)
     const preset = PRESETS[typeId] || {}
     setMagnet(prev => ({
@@ -264,6 +297,7 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
   }
 
   const handleSave = async () => {
+    if (isUploadingEventImage) return
     if (!magnet || !userId) {
       addToast('Dados não carregados', 'error')
       return
@@ -512,7 +546,7 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
               />
               <p style={{ margin: '5px 0 0 0', color: '#94a3b8', fontSize: '14px' }}>Webinar / Evento</p>
             </div>
-            <button onClick={handleSave} disabled={isSaving} style={{ padding: '10px 20px', background: '#3b82f6', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 600, opacity: isSaving ? 0.6 : 1 }}>
+            <button onClick={handleSave} disabled={isSaving || isUploadingEventImage} style={{ padding: '10px 20px', background: '#3b82f6', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 600, opacity: isSaving ? 0.6 : 1 }}>
               {isSaving ? '💾 Guardando...' : '💾 Guardar'}
             </button>
           </div>
@@ -549,16 +583,17 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
                     <div className={styles.field}>
                       <label>Imagem</label>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                        <input type="text" value={magnet.capture_page_image || ''} onChange={(e) => handleChange('capture_page_image', e.target.value)} placeholder="URL da imagem" style={{ flex: 1 }} />
-                        <button type="button" onClick={() => document.getElementById('webinar-image-input')?.click()} style={{ padding: '10px 14px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(255,255,255,0.07)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                        <input type="text" value={magnet.capture_page_image || ''} onChange={(e) => handleChange('capture_page_image', e.target.value)} disabled={isUploadingEventImage || isSaving} placeholder="URL da imagem" style={{ flex: 1 }} />
+                        <button type="button" disabled={isUploadingEventImage || isSaving} onClick={() => document.getElementById('webinar-image-input')?.click()} style={{ padding: '10px 14px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(255,255,255,0.07)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                           📷 Upload
                         </button>
                         {magnet.capture_page_image && (
-                          <button type="button" onClick={() => handleChange('capture_page_image', '')} style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid rgba(239,68,68,0.3)', background: 'transparent', color: '#ef4444', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
+                          <button type="button" disabled={isUploadingEventImage || isSaving} onClick={() => handleChange('capture_page_image', '')} style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid rgba(239,68,68,0.3)', background: 'transparent', color: '#ef4444', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
                             🗑
                           </button>
                         )}
-                        <input id="webinar-image-input" type="file" accept="image/*" style={{ display: 'none' }} onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; const MAX_SIZE = 5 * 1024 * 1024; const sizeMB = (file.size / (1024 * 1024)).toFixed(2); if (file.size > MAX_SIZE) { alert(`❌ Imagem muito grande!\n\nTamanho: ${sizeMB}MB\nMáximo permitido: 5MB\n\nPor favor, redimensiona a imagem e tenta novamente.`); if (e.target) e.target.value = ''; return; } try { const formData = new FormData(); formData.append('file', file); formData.append('type', 'capture_page_image'); const res = await fetch('/api/lead-magnets/upload', { method: 'POST', body: formData, headers: { 'x-user-id': userId } }); const data = await res.json(); if (data.url) handleChange('capture_page_image', data.url); } catch (err) { console.error(err); } finally { if (e.target) e.target.value = ''; } }} />
+                        <input id="webinar-image-input" type="file" accept="image/*" style={{ display: 'none' }}
+                          disabled={isUploadingEventImage || isSaving} onChange={(e) => void uploadEventImage(e.currentTarget)} />
                       </div>
                     </div>
                     <div className={styles.field}>
@@ -711,7 +746,7 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
           </button>
           <button
             onClick={handleSave}
-            disabled={!hasChanges || isSaving}
+            disabled={!hasChanges || isSaving || isUploadingEventImage}
             className={styles.saveBtn}
           >
             <FiSave size={18} />
@@ -872,12 +907,14 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
                       type="text"
                       value={magnet.capture_page_image || ''}
                       onChange={(e) => handleChange('capture_page_image', e.target.value)}
+                      disabled={magnet.magnet_type === 'event' && (isUploadingEventImage || isSaving)}
                       placeholder="URL da imagem"
                       style={{ flex: 1 }}
                     />
 
                     <button
                       type="button"
+                      disabled={magnet.magnet_type === 'event' && (isUploadingEventImage || isSaving)}
                       onClick={() => document.getElementById('capture-image-input')?.click()}
                       style={{ padding: '10px 14px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(255,255,255,0.07)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}
                       title="Upload"
@@ -889,6 +926,7 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
                       <>
                         <button
                           type="button"
+                          disabled={magnet.magnet_type === 'event' && (isUploadingEventImage || isSaving)}
                           onClick={() => handleChange('capture_page_image', '')}
                           style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid rgba(239,68,68,0.3)', background: 'transparent', color: '#ef4444', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
                           title="Eliminar"
@@ -900,10 +938,15 @@ export default function LeadMagnetEditor({ magnet: initialMagnet, userId, onBack
 
                     <input
                       id="capture-image-input"
+                      disabled={magnet.magnet_type === 'event' && (isUploadingEventImage || isSaving)}
                       type="file"
                       accept="image/*"
                       style={{ display: 'none' }}
                       onChange={async (e) => {
+                        if (magnet.magnet_type === 'event') {
+                          await uploadEventImage(e.currentTarget)
+                          return
+                        }
                         const file = e.target.files?.[0]
                         if (!file) return
                         

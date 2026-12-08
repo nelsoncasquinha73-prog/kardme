@@ -4,7 +4,7 @@ import { resolveWelcomeLanguage, welcomeTranslations } from '@/lib/i18n/leadWelc
 import { resourceEmailContent, resourceEmailSubject } from '@/lib/server/leadMagnetEmailContent'
 import { sendEmail } from '@/lib/email'
 
-export const resourceBucket = 'lead-magnet-resources'
+export { needsResourceConfirmation, resourceBucket } from '@/lib/server/leadMagnetResourcePolicy'
 export const unavailable = 'Resource unavailable'
 export const noStore = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }
 export const validToken = (value: string) => /^[a-f0-9]{64}$/.test(value)
@@ -27,12 +27,6 @@ export function resourceCopy(language: unknown) {
   const locale = resolveWelcomeLanguage(full === 'pt-br' ? full : full.split('-')[0])
   const [greeting, introduction, download, checkEmail] = copy[locale]
   return { locale, greeting, introduction, download, checkEmail, ...welcomeTranslations[locale] }
-}
-
-export function needsResourceConfirmation(magnet: { magnet_type: string; file_url?: string | null; resource_delivery_mode?: string | null }) {
-  return Boolean(magnet.file_url?.trim()) &&
-    Boolean(magnet.resource_delivery_mode || magnet.file_url?.startsWith('private://')) &&
-    !['webinar', 'event', 'discount', 'wheel', 'raffle'].includes(magnet.magnet_type)
 }
 
 export function privateResourcePath(magnet: { user_id: string; file_url?: string | null }) {
