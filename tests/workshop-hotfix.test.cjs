@@ -32,9 +32,9 @@ test('all campaign types preserve exact custom messages and respect the visibili
     assert.equal(visible({ ...legacy, show_success_message: true, success_message: custom }), custom)
     assert.equal(visible({ ...legacy, show_success_message: false, success_message: custom }), '')
     assert.equal(visible({ ...legacy, show_success_message: false }), '')
-    assert.equal(visible({ ...legacy, success_message: '' }), '')
+    assert.notEqual(visible({ ...legacy, success_message: '' }), '')
     assert.equal(visible(legacy), ['event', 'webinar', 'form'].includes(magnet_type) ? 'Legado' : 'Original')
-    assert.equal(visible({ magnet_type }), '')
+    assert.match(visible({ magnet_type }), /[.!]$/)
   }
 })
 
@@ -44,4 +44,19 @@ test('event form uses the existing API routes and sends the optional consent sep
   assert.match(page, /fetch\('\/api\/lead-magnets\/capture',/)
   assert.match(page, /marketing_opt_in: marketingOptIn/)
   assert.match(page, /setSuccessMessage\(result\.thank_you_message\)/)
+})
+
+test('the production legacy seed pair resolves to registration copy without touching an explicit custom message', () => {
+  const { leadMagnetSuccessText: edit, visibleLeadMagnetSuccessText: visible } = loadHelper('lib/crm/leadMagnetSuccess.ts', dependencies)
+  const old = {
+    magnet_type: 'webinar', file_url: null, capture_page_success_message: '',
+    success_message: 'O teu recurso está pronto para download.',
+    thank_you_message: 'Obrigado! O teu download vai começar automaticamente.',
+  }
+  assert.equal(edit(old), '')
+  assert.equal(visible(old), 'A tua inscrição foi registada.')
+  assert.equal(visible({ ...old, show_success_message: false }), '')
+  const custom = '  Até breve!\nA inscrição foi recebida.  '
+  assert.equal(visible({ ...old, success_message: custom }), custom)
+  assert.equal(visible({ ...old, thank_you_message: 'Outro texto' }), old.success_message)
 })

@@ -268,7 +268,9 @@ test('public success views keep legacy and current campaign copy separate from d
     ['checklist', sharedPage, { 3: 'success' }],
     ['custom', sharedPage, { 3: 'success' }],
     ['event', dedicatedPage, { 4: true }],
+    ['event', sharedPage, { 3: 'success' }],
     ['webinar', dedicatedPage, { 4: true }],
+    ['webinar', sharedPage, { 3: 'success' }],
     ['form', 'app/lm/form/[slug]/page.tsx', { 3: true }],
     ['discount', 'app/lm/discount/[slug]/page.tsx', { 4: true }],
     ['raffle', 'app/lm/raffle/[slug]/page.tsx', { 2: false, 4: true }],
@@ -296,6 +298,10 @@ test('public success views keep legacy and current campaign copy separate from d
       if (page === sharedPage) state.values[10] = message
       if (page === dedicatedPage) state.values[5] = message
       const result = treeNodes(PublicPage())
+      if (page === sharedPage && ['event', 'webinar'].includes(type)) {
+        const heading = result.find(node => node.type === 'h2' && node.props.children === 'Inscrição confirmada!')
+        assert.equal(heading?.props.style.color, '#f1f5f9', type)
+      }
       assert.equal(result.some(node => node.props.children === personal), options.show_success_message === true, type)
       assert.equal(result.some(node => node.props.children === legacyDownload), options.success_message === undefined, type)
       assert.ok(!result.some(node => String(node.props.href).includes('/api/lm/download/')), type)

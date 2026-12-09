@@ -1,5 +1,5 @@
 import { legacyLeadMagnetResource } from '@/lib/crm/leadMagnetDelivery'
-import { campaignEmailBody, escapeCampaignEmail } from '@/lib/server/leadMagnetCampaignEmail'
+import { campaignEmailBody, campaignEmailConfirmation, escapeCampaignEmail } from '@/lib/server/leadMagnetCampaignEmail'
 import { needsResourceConfirmation, privateResourcePath, resourceCopy, sendResourceConfirmation, unavailable } from '@/lib/server/leadMagnetResource'
 import { supabaseServer } from '@/lib/supabaseServer'
 import { sendEmail } from '@/lib/email'
@@ -180,8 +180,8 @@ export async function POST(request: Request) {
         .eq('id', leadId)
 
       if (!tokenErr) {
-        const origin = request.headers.get('origin') || ''
-        if (origin) confirmUrl = `${origin}/api/confirm-email?token=${token}`
+        const origin = process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin
+        confirmUrl = `${origin}/api/confirm-email?token=${token}`
       } else {
         console.error('Erro ao guardar email_confirm_token:', tokenErr)
       }
@@ -287,19 +287,12 @@ export async function POST(request: Request) {
         const download = legacyResource && !body.includes(escapeCampaignEmail(legacyResource))
           ? `<p><a href="${escapeCampaignEmail(legacyResource)}">Descarregar recurso</a></p>` : ''
 
-        const htmlBody = body + download +
-          (confirmUrl
-            ? `
-<p style="margin-top:16px">Confirma o teu endereço de email:</p>
-<p><a href="${confirmUrl}" style="display:inline-block;padding:12px 16px;border-radius:10px;background:#3b82f6;color:#fff;text-decoration:none;font-weight:800">Confirmar email</a></p>
-<p style="font-size:12px;opacity:0.7">Se não conseguires clicar, copia e cola este link no browser:<br/>${confirmUrl}</p>
-`
-            : '')
+        const confirmation = campaignEmailConfirmation(confirmUrl)
 
         leadEmailRes = await sendEmail({
           to: leadEmail,
           subject,
-          html: htmlBody,
+          html: confirmation.button + body + download + confirmation.fallback,
           fromName: cardName,
         })
       } catch (err: any) {

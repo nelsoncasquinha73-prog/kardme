@@ -63,31 +63,14 @@ export function resourceEmailContent(value: string, source: string, name: string
     }
   }
   const walker = wrapper.ownerDocument.createTreeWalker(wrapper, 4)
-  let greeting: Node | null = null
+  let firstText = ''
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const original = node.textContent || ''
-    if (!greeting && original.trim()) {
-      greeting = /^(?:olá|car[oa]|prezad[oa]|hello|hi|dear|hola|bonjour|cher|chère|hallo|liebe|ciao|gentile|مرحبًا|أهلًا)(?:\s|[!,]|$)/iu.test(original.trim()) ? node : wrapper
-    }
-    node.textContent = cleanText(original, source, name, slug)
+    const cleaned = cleanText(node.textContent || '', source, name, slug)
+    if (!firstText) firstText = cleaned.trim()
+    node.textContent = cleaned
   }
-  // Promote an authored opening greeting to the first block; keep the rest of the copy in place.
-  let opening = ''
-  if (greeting && greeting !== wrapper) {
-    const block = greeting.parentElement?.closest('p, div, h1, h2, h3')
-    if (block) {
-      const firstBreak = Array.from(block.childNodes).find(node => node.nodeName === 'BR')
-      if (firstBreak) {
-        const opener = block.cloneNode(false) as Element
-        while (block.firstChild && block.firstChild !== firstBreak) opener.append(block.firstChild)
-        firstBreak.remove()
-        opening = opener.outerHTML
-      } else if ((block.textContent || '').trim().length <= 120) {
-        opening = block.outerHTML
-        block.remove()
-      }
-    }
-  }
-  const intro = opening ? introduction.replace(/^<p>[\s\S]*?<\/p>/, '') : introduction
-  return opening + intro + cta + wrapper.innerHTML
+  // An authored greeting stays in place after the button, without a duplicate system greeting.
+  const hasGreeting = /^(?:olá|car[oa]|prezad[oa]|hello|hi|dear|hola|bonjour|cher|chère|hallo|liebe|ciao|gentile|مرحبًا|أهلًا)(?:\s|[!,]|$)/iu.test(firstText)
+  const intro = hasGreeting ? introduction.replace(/^<p>[\s\S]*?<\/p>/, '') : introduction
+  return intro + cta + wrapper.innerHTML
 }

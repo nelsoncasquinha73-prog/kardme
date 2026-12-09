@@ -34,20 +34,23 @@ export async function GET(req: Request) {
     return NextResponse.redirect(confirmationPage('/lm/confirmacao-invalida'))
   }
 
-  if (!lead.email_confirmed_at) {
-    const { error: updErr } = await supabase
-      .from('leads')
-      .update({
-        email_confirmed_at: new Date().toISOString(),
-        email_confirm_token: null,
-      })
-      .eq('id', lead.id)
+  const firstConfirmation = !lead.email_confirmed_at
+  const { data: updatedLead, error: updateError } = await supabase
+    .from('leads')
+    .update({
+      email_confirm_token: null,
+      ...(firstConfirmation ? { email_confirmed_at: new Date().toISOString() } : {}),
+    })
+    .eq('id', lead.id)
+    .eq('email_confirm_token', token)
+    .select('id')
+    .maybeSingle()
 
-    if (updErr) {
-      return NextResponse.redirect(confirmationPage('/lm/confirmacao-invalida'))
-    }
+  if (updateError || !updatedLead) {
+    return NextResponse.redirect(confirmationPage('/lm/confirmacao-invalida'))
+  }
 
-
+  if (firstConfirmation) {
     // Registar atividade no CRM
     try {
       let ownerUserId = lead.user_id as string | null

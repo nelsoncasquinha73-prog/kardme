@@ -6,7 +6,7 @@ import { sendEmail } from '@/lib/email'
 import { visibleLeadMagnetSuccessText } from '@/lib/crm/leadMagnetSuccess'
 import { eventJoinUrl } from '@/lib/crm/leadMagnetEvent'
 import { legacyLeadMagnetResource } from '@/lib/crm/leadMagnetDelivery'
-import { campaignEmailBody, escapeCampaignEmail } from '@/lib/server/leadMagnetCampaignEmail'
+import { campaignEmailBody, campaignEmailConfirmation, escapeCampaignEmail } from '@/lib/server/leadMagnetCampaignEmail'
 
 function normalizeEmailBody(body: string): string {
   if (!body) return ""
@@ -118,7 +118,8 @@ export async function POST(req: Request) {
         .eq('id', leadId)
         .maybeSingle()
 
-      if (!leadRow?.email_confirmed_at) {
+      // Each event registration gets a confirmation link, even when the address was verified before.
+      if (isEvent || !leadRow?.email_confirmed_at) {
         const token = crypto.randomBytes(24).toString('hex')
         const { error: tokenErr } = await supabaseAdmin
           .from('leads')
@@ -209,22 +210,17 @@ Kardme`
       try {
         const escapedName = escapeCampaignEmail(name)
         const introduction = `Olá ${escapedName}, recebemos a tua inscrição em ${escapeCampaignEmail(magnet.title)}.`
-        const confirmation = confirmUrl
-          ? `<p><a href="${escapeCampaignEmail(confirmUrl)}" style="display:inline-block;padding:12px 16px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:800">Confirmar email</a></p>`
-          : ''
+        const confirmation = campaignEmailConfirmation(confirmUrl)
         const customBody = magnet.welcome_email_body
           ? campaignEmailBody(magnet.welcome_email_body, { nome: name, link: joinUrl }, slug)
           : `<p>${introduction}</p>`
         const participation = joinUrl
           ? `<p><a href="${escapeCampaignEmail(joinUrl)}">Aceder ao evento</a></p>`
           : ''
-        const footer = confirmUrl
-          ? `<p>Se o botão de confirmação não abrir, copia esta ligação:<br/>${escapeCampaignEmail(confirmUrl)}</p>`
-          : ''
         await sendEmail({
           to: email,
           subject: magnet.welcome_email_subject || `Inscrição recebida: ${magnet.title}`,
-          html: customBody + confirmation + participation + footer,
+          html: confirmation.button + customBody + participation + confirmation.fallback,
           fromName: cardName,
         })
         await supabaseAdmin.from('lead_activities').insert([{
@@ -276,14 +272,7 @@ Kardme`
           emailBody += `<p><a href="${escapeCampaignEmail(legacyResource)}">Descarregar recurso</a></p>`
         }
 
-        // Anexar botão de confirmação de email (se aplicável)
-        if (confirmUrl) {
-          emailBody += `
-<p style="margin-top:16px">Confirma o teu endereço de email:</p>
-<p><a href="${confirmUrl}" style="display:inline-block;padding:12px 16px;border-radius:10px;background:#3b82f6;color:#fff;text-decoration:none;font-weight:800">Confirmar email</a></p>
-<p style="font-size:12px;opacity:0.7">Se não conseguires clicar, copia e cola este link no browser:<br/>${confirmUrl}</p>
-`
-        }
+        const confirmation = campaignEmailConfirmation(confirmUrl)
 
         // Se for sorteio e o número não estiver no body, adiciona no final
         if (isRaffle && number_chosen && !emailBody.includes(String(number_chosen))) {
@@ -293,7 +282,7 @@ Kardme`
         await sendEmail({
           to: email,
           subject: emailSubject,
-          html: emailBody,
+          html: confirmation.button + emailBody + confirmation.fallback,
           fromName: cardName,
         })
 

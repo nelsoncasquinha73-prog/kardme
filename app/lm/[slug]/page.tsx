@@ -293,7 +293,11 @@ export default function LeadMagnetPage() {
           ) : (
             <div style={{ textAlign: 'center' }}>
               <div style={{ fontSize: 64, marginBottom: 16 }}>🎉</div>
-              {['event', 'webinar'].includes(magnet?.magnet_type || '') && <h2>Inscrição confirmada!</h2>}
+              {['event', 'webinar'].includes(magnet?.magnet_type || '') && (
+                <h2 style={{ color: '#f1f5f9', fontSize: 24, fontWeight: 700, marginBottom: 12 }}>
+                  Inscrição confirmada!
+                </h2>
+              )}
               {confirmationMessage && (
                 <p style={{ color: '#f1f5f9', fontSize: 16 }}>{confirmationMessage}</p>
               )}

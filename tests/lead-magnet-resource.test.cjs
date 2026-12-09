@@ -216,6 +216,43 @@ test('workshop retains the existing event delivery without marketing opt-in', as
   assert.doesNotMatch(messages[0].html, /\/api\/lm\/resource-confirmation/)
 })
 
+test('a returning in-person attendee gets a fresh confirmation button before the custom body', async () => {
+  const { load, messages, leads } = fixture({
+    magnet_type: 'event', file_url: null,
+    event_config: { locationType: 'in_person', joinUrl: 'https://meeting.example.invalid/stale' },
+    welcome_email_body: '<p>Confirme a sua inscrição.</p><p>Assinatura da equipa</p>',
+  })
+  const originalConfirmation = '2026-12-01T10:00:00Z'
+  leads[0].email_confirmed_at = originalConfirmation
+  assert.equal((await load(capture).POST(submit('pt', false))).status, 200)
+  const { html } = messages[0]
+  assert.ok(html.indexOf('Confirmar email') < html.indexOf('Confirme a sua inscrição.'))
+  assert.doesNotMatch(html, /Aceder ao evento|stale|download/i)
+  const token = leads[0].email_confirm_token
+  assert.match(token, /^[a-f0-9]{48}$/)
+  const confirm = load('app/api/confirm-email/route.ts').GET
+  const destination = base + '/api/confirm-email?token=' + token
+  assert.match((await confirm(new Request(destination))).headers.get('location'), /\/lm\/email-confirmado$/)
+  assert.equal(leads[0].email_confirmed_at, originalConfirmation)
+  assert.equal(leads[0].email_confirm_token, null)
+  assert.equal(leads[0].marketing_opt_in, false)
+  assert.match((await confirm(new Request(destination))).headers.get('location'), /\/lm\/confirmacao-invalida$/)
+})
+
+test('an online webinar emails confirmation first and preserves both the configured and authored URLs', async () => {
+  const { load, messages } = fixture({
+    magnet_type: 'webinar', file_url: null,
+    event_config: { locationType: 'online', joinUrl: 'https://meeting.example.invalid/join?pwd=valid&source=email' },
+    welcome_email_body: '<p><a href="https://partner.example/zoom">Ligação personalizada</a></p><p>Assinatura</p>',
+  })
+  assert.equal((await load(capture).POST(submit('pt', false))).status, 200)
+  const { html } = messages[0]
+  assert.ok(html.indexOf('Confirmar email') < html.indexOf('Ligação personalizada'))
+  assert.match(html, /href="https:\/\/partner.example\/zoom"/)
+  assert.match(html, /href="https:\/\/meeting.example.invalid\/join\?pwd=valid&amp;source=email">Aceder ao evento/)
+  assert.doesNotMatch(html, /download/i)
+})
+
 test('the alternative form submission route also sends final gated HTML', async () => {
   const { load, messages } = fixture({
     magnet_type: 'form',
@@ -251,7 +288,7 @@ test('transactional subject, greeting, formatted copy, link and signature surviv
   assert.equal(subject, 'Guia de Ana Silva')
   assert.match(html, /Olá <strong>Ana Silva<\/strong>/)
   assert.equal(html.split('Olá ').length, 2)
-  assert.ok(html.indexOf('Olá') < html.indexOf('Confirmar email'))
+  assert.ok(html.indexOf('Confirmar email') < html.indexOf('Olá <strong>'))
   assert.ok(html.indexOf('Confirmar email') < html.indexOf('Obrigado pelo pedido'))
   assert.match(html, /color: rgb\(51, 65, 85\)/)
   assert.match(html, /href="https:\/\/docs.example.invalid\/help"/)
@@ -340,6 +377,25 @@ test('legacy and new campaigns without files deliver only relevant email links a
       }
       assert.equal(messages.length, isDiscount && !legacy ? 0 : 1, magnet_type)
     }
+  }
+})
+
+test('legacy ebook and no-resource form emails put the confirmation button before custom copy', async () => {
+  for (const type of ['ebook', 'form']) {
+    const { load, messages } = fixture({
+      magnet_type: type,
+      file_url: type === 'ebook' ? 'https://storage.example.invalid/document.pdf' : null,
+      welcome_email_body: '<p>Mensagem do cliente</p><p>Assinatura</p>',
+      form_fields: [{ id: 'name', type: 'text' }, { id: 'email', type: 'email' }],
+    })
+    const response = type === 'ebook' ? await load(capture).POST(submit('pt', true))
+      : await load('app/api/lead-magnets/submit-form/route.ts').POST(new Request(base, {
+        method: 'POST', body: JSON.stringify({ slug: 'fixture', formData: { name: 'Ana', email: 'test@example.invalid' } }),
+      }))
+    assert.equal(response.status, 200)
+    const { html } = messages[0]
+    assert.ok(html.indexOf('Confirmar email') >= 0 && html.indexOf('Confirmar email') < html.indexOf('Mensagem do cliente'))
+    assert.equal(html.includes('Descarregar recurso'), type === 'ebook')
   }
 })
 

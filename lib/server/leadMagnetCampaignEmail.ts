@@ -34,3 +34,12 @@ export function campaignEmailBody(template: string, values: {
   return body.split(/\r?\n\s*\r?\n/).filter(part => part.trim())
     .map(part => '<p>' + part.replace(/\r?\n/g, '<br/>') + '</p>').join('')
 }
+
+export function campaignEmailConfirmation(url: string | null) {
+  if (!url) return { button: '', fallback: '' }
+  const link = escapeCampaignEmail(url)
+  return {
+    button: `<p><a href="${link}" style="display:inline-block;padding:12px 16px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:800">Confirmar email</a></p>`,
+    fallback: `<p style="font-size:12px">Se o botão de confirmação não abrir, copia esta ligação:<br/>${link}</p>`,
+  }
+}
